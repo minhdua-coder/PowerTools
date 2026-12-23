@@ -4,6 +4,7 @@
   const { $, el, fragment, debounce, toast, copyText, store, markdown } = PT;
   const Parser = window.JsonParser;
   const Differ = window.JsonDiff;
+  const Regen = window.Regenerate;
   const K = 'json-compare.';
 
   const HTML = `
@@ -57,7 +58,39 @@
         <div class="md" data-id="ai-output"></div>
       </div>
     </section>
-    <section class="results" aria-live="polite" aria-label="Kết quả so sánh"></section>`;
+    <p class="hint muted legend" data-id="legend" hidden>Bên trái là <strong>Original (bản cũ)</strong>, bên phải là <strong>Modified (bản mới)</strong>.
+      ADDED = chỉ có ở bản mới · REMOVED = chỉ có ở bản cũ · MODIFIED = hai bản khác nhau. Trên mỗi thay đổi, anh chọn nhanh hoặc viết comment để sinh JSON mới ở cuối trang.</p>
+    <section class="results" aria-live="polite" aria-label="Kết quả so sánh"></section>
+    <section class="panel ai regen" aria-label="Sinh JSON mới từ nhận xét" hidden>
+      <div class="panel-head">
+        <h2 class="panel-title">Sinh JSON mới từ nhận xét</h2>
+        <span class="muted" data-id="regen-count"></span>
+        <div class="panel-actions">
+          <button class="btn sm" data-id="regen-reset" type="button">Xóa nhận xét</button>
+          <button class="btn sm" data-id="regen-stop" type="button" hidden>Dừng</button>
+          <button class="btn sm primary" data-id="regen-run" type="button">Sinh JSON mới</button>
+        </div>
+      </div>
+      <div class="ai-body">
+        <textarea class="field" data-id="regen-context" rows="2" aria-label="Yêu cầu chung cho AI"
+          placeholder="Yêu cầu chung thêm cho AI (không bắt buộc), ví dụ: đổi mọi ngày sang dạng ISO 8601"></textarea>
+        <p class="hint muted">Tùy chọn nhanh (giữ bản cũ, giữ bản mới, xóa cả hai) được áp dụng ngay trên máy. Khi có comment, JSON cùng các tùy chọn và comment
+          sẽ được gửi tới Azure của bạn theo cách gọi chọn trong tab Cấu hình, để AI sửa theo comment.</p>
+        <p class="hint warn" data-id="regen-note" hidden></p>
+        <div class="error" data-id="regen-error" role="alert" hidden></div>
+        <pre class="md-code regen-stream" data-id="regen-stream" hidden></pre>
+        <div class="regen-result" data-id="regen-result" hidden>
+          <div class="regen-bar">
+            <button class="btn sm primary" data-id="regen-copy" type="button">Copy JSON mới</button>
+            <button class="btn sm" data-id="regen-download" type="button">Download</button>
+            <button class="btn sm" data-id="regen-use" type="button" title="Đặt JSON mới vào ô Modified để so sánh với Original">Đưa vào ô Modified</button>
+            <span class="muted" data-id="regen-summary"></span>
+          </div>
+          <pre class="md-code regen-output" data-id="regen-output"></pre>
+          <div class="md" data-id="regen-changes"></div>
+        </div>
+      </div>
+    </section>`;
 
   const SAMPLE_ORIGINAL = {
     name: 'John Doe', age: 30, email: 'john@example.com',
@@ -90,8 +123,8 @@
       $('.editors', root).append(ed.node);
       return ed;
     }
-    const original = makeEditor('Original', 'original');
-    const modified = makeEditor('Modified', 'modified');
+    const original = makeEditor('Original · bản cũ', 'original');
+    const modified = makeEditor('Modified · bản mới', 'modified');
 
     /* ---- kết quả ---- */
     function valueBox(kind, label, value) {
@@ -101,15 +134,75 @@
       return box;
     }
 
+    const TYPE_HINT = { added: 'chỉ có ở bản mới', removed: 'chỉ có ở bản cũ', modified: 'hai bản khác nhau' };
+
     function changeCard(c) {
-      const card = el('article', 'change ' + c.type);
+      const card = el('article', 'change ' + c.type + (feedback[Regen.keyOf(c)] ? ' has-feedback' : ''));
       const head = el('div', 'change-head');
-      head.append(el('span', 'tag', c.type.toUpperCase()), el('code', 'path', c.pathString));
+      head.append(el('span', 'tag', c.type.toUpperCase()), el('span', 'muted tag-hint', TYPE_HINT[c.type]), el('code', 'path', c.pathString));
       const values = el('div', 'values');
-      if (c.type !== 'added') values.append(valueBox('old', 'Original', c.oldValue));
-      if (c.type !== 'removed') values.append(valueBox('new', 'Modified', c.newValue));
-      card.append(head, values);
+      if (c.type !== 'added') values.append(valueBox('old', 'Original · bản cũ', c.oldValue));
+      if (c.type !== 'removed') values.append(valueBox('new', 'Modified · bản mới', c.newValue));
+      card.append(head, values, feedbackRow(c));
       return card;
+    }
+
+    /* ---- nhận xét trên từng thay đổi: tùy chọn nhanh + comment ---- */
+    let feedback = store.get(K + 'feedback', {}); // { [key]: { choice, comment } }
+    const saveFeedback = () => store.setLater(K + 'feedback', feedback);
+    const QUICK = [
+      ['old', 'Giữ bản cũ', { added: 'Bỏ field này, vì bản cũ không có', removed: 'Đưa lại giá trị của bản cũ', modified: 'Dùng giá trị của bản cũ' }],
+      ['new', 'Giữ bản mới', { added: 'Giữ field mới thêm', removed: 'Để nguyên, tức là bỏ field này như bản mới', modified: 'Dùng giá trị của bản mới' }],
+      ['remove', 'Xóa cả hai', { added: 'Xóa field này', removed: 'Xóa field này', modified: 'Xóa field này khỏi JSON mới' }]
+    ];
+
+    function setFeedback(key, patch) {
+      const next = Object.assign({}, feedback[key], patch);
+      if (!next.choice) delete next.choice;
+      if (!next.comment) delete next.comment;
+      if (Object.keys(next).length) feedback[key] = next; else delete feedback[key];
+      saveFeedback();
+      syncRegen();
+    }
+
+    function feedbackRow(c) {
+      const key = Regen.keyOf(c);
+      const f = feedback[key] || {};
+      const row = el('div', 'feedback');
+      const quick = el('div', 'quick');
+      quick.setAttribute('role', 'group');
+      quick.setAttribute('aria-label', 'Tùy chọn nhanh cho ' + c.pathString);
+      const buttons = QUICK.map(([choice, label, titles]) => {
+        const b = button('chip quick-btn', label, () => {
+          const now = (feedback[key] || {}).choice === choice ? null : choice;
+          setFeedback(key, { choice: now });
+          buttons.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.choice === now)));
+          card().classList.toggle('has-feedback', !!feedback[key]);
+        });
+        b.dataset.choice = choice;
+        b.title = titles[c.type];
+        b.setAttribute('aria-pressed', String(f.choice === choice));
+        return b;
+      });
+      const note = el('textarea', 'field comment');
+      note.rows = 2;
+      note.placeholder = 'Comment chi tiết cho dòng này, ví dụ: đổi thành số, giữ định dạng +84';
+      note.setAttribute('aria-label', 'Comment cho ' + c.pathString);
+      note.value = f.comment || '';
+      note.hidden = !f.comment;
+      const toggle = button('chip', f.comment ? 'Comment ✓' : 'Comment', () => {
+        note.hidden = !note.hidden;
+        if (!note.hidden) note.focus();
+      });
+      note.addEventListener('input', () => {
+        setFeedback(key, { comment: note.value.trim() ? note.value : '' });
+        toggle.textContent = note.value.trim() ? 'Comment ✓' : 'Comment';
+        card().classList.toggle('has-feedback', !!feedback[key]);
+      });
+      quick.append(...buttons, toggle);
+      row.append(quick, note);
+      const card = () => row.parentNode;
+      return row;
     }
 
     function button(className, text, fn) {
@@ -170,7 +263,9 @@
           resultsEl.replaceChildren(box);
         }
       }
+      id('legend').hidden = !(lastDiff && lastDiff.changes.length);
       syncReview();
+      syncRegen();
     }
     function scheduleCompare() { visible = 100; compare(); }
 
@@ -241,6 +336,142 @@
     id('ai-context').value = store.get(K + 'context', '');
     id('ai-context').addEventListener('input', () => store.setLater(K + 'context', id('ai-context').value));
 
+    /* ---- sinh JSON mới từ nhận xét ---- */
+    const regenBox = $('.regen', root);
+    let regen = store.get(K + 'regen', null); // { text, note, vs, aiChanges }
+    let regenRunning = null;
+
+    const hasComment = (c) => !!((feedback[Regen.keyOf(c)] || {}).comment || '').trim();
+    const hasChoice = (c) => !!(feedback[Regen.keyOf(c)] || {}).choice;
+    function reviewed() { return lastDiff ? lastDiff.changes.filter((c) => feedback[Regen.keyOf(c)]) : []; }
+    function needsAi(items) {
+      return items.some(hasComment) || !!id('regen-context').value.trim() || (id('array').checked && items.length > 0);
+    }
+    function showRegenError(text) { id('regen-error').hidden = !text; id('regen-error').textContent = text || ''; }
+    function showRegenNote(text) { id('regen-note').hidden = !text; id('regen-note').textContent = text || ''; }
+
+    function syncRegen() {
+      regenBox.hidden = !((lastDiff && lastDiff.changes.length) || regen);
+      id('regen-reset').disabled = !Object.keys(feedback).length;
+      id('regen-result').hidden = !regen;
+      if (regen) {
+        id('regen-output').textContent = regen.text;
+        id('regen-summary').textContent = regen.vs;
+        const list = id('regen-changes');
+        list.replaceChildren();
+        if (regen.aiChanges) {
+          list.append(el('p', 'muted', regen.aiChanges.length ? 'AI đã sửa ở ' + regen.aiChanges.length + ' chỗ:' : 'AI không sửa thêm chỗ nào.'));
+          if (regen.aiChanges.length) {
+            const ul = el('ul');
+            regen.aiChanges.slice(0, 30).forEach((line) => ul.append(el('li', '', line)));
+            if (regen.aiChanges.length > 30) ul.append(el('li', 'muted', '… và ' + (regen.aiChanges.length - 30) + ' chỗ khác'));
+            list.append(ul);
+          }
+        }
+      }
+      if (regenRunning) return;
+      const items = reviewed();
+      const comments = items.filter(hasComment).length;
+      const choices = items.filter(hasChoice).length;
+      id('regen-count').textContent = items.length
+        ? items.length + ' dòng có nhận xét · ' + choices + ' chọn nhanh · ' + comments + ' comment'
+        : 'Chưa có nhận xét nào';
+      const ai = needsAi(items);
+      id('regen-run').disabled = !items.length && !ai;
+      id('regen-run').textContent = ai ? 'Sinh JSON mới bằng AI' : 'Sinh JSON mới';
+      showRegenNote(regen ? regen.note : '');
+    }
+
+    function finishRegen(value, base, note, usedAi) {
+      const text = JSON.stringify(value, null, 2);
+      const vs = Differ.diff(modified.analysis.value, value).counts;
+      regen = {
+        text: id('sort').checked ? Parser.format(text, { sortKeys: true }) : text,
+        note: note,
+        vs: 'So với ô Modified: +' + vs.added + ' thêm, ~' + vs.modified + ' thay, −' + vs.removed + ' xóa',
+        aiChanges: usedAi ? Differ.diff(base, value).changes.map((c) => {
+          const v = (x) => { const t = JSON.stringify(x); return t.length > 60 ? t.slice(0, 60) + '…' : t; };
+          return c.pathString + ': ' + (c.type === 'added' ? 'thêm ' + v(c.newValue) : c.type === 'removed' ? 'xóa' : v(c.oldValue) + ' → ' + v(c.newValue));
+        }) : null
+      };
+      store.set(K + 'regen', regen);
+      syncRegen();
+    }
+
+    async function runRegen() {
+      if (!lastDiff) return;
+      const items = reviewed();
+      const applied = !id('array').checked;
+      const modifiedValue = modified.analysis.value;
+      const base = applied ? Regen.applyChoices(modifiedValue, lastDiff.changes, feedback) : modifiedValue;
+      showRegenError('');
+      if (!needsAi(items)) {
+        finishRegen(base, base, 'Đã áp dụng ' + items.length + ' tùy chọn nhanh ngay trên máy, không cần gọi AI.', false);
+        toast('Đã sinh JSON mới');
+        return;
+      }
+      const config = PT.foundryConfig();
+      if (!config) { location.hash = '#/json/config'; return; }
+      let req;
+      try {
+        req = Regen.buildRegenerate({ base, applied, changes: lastDiff.changes, feedback, context: id('regen-context').value });
+      } catch (e) { showRegenError(e.message); return; }
+      regenRunning = new AbortController();
+      id('regen-run').disabled = true;
+      id('regen-stop').hidden = false;
+      showRegenNote('');
+      const stream = id('regen-stream');
+      stream.hidden = false;
+      stream.textContent = 'Đang chờ ' + PT.modelLabel(config) + '…';
+      let failure = '';
+      try {
+        const r = await Foundry.chat(config, req.messages, { signal: regenRunning.signal, onText: (t) => { stream.textContent = t; } });
+        const parsed = Regen.extractJson(r.text);
+        if (!parsed.ok) failure = parsed.error + (r.finishReason === 'length' ? ' (câu trả lời bị cắt do giới hạn độ dài).' : '. Câu trả lời gốc ở bên dưới.');
+        else {
+          const extra = applied && items.some(hasChoice) ? 'Tùy chọn nhanh đã áp dụng trên máy, ' : '';
+          finishRegen(parsed.value, base, extra + 'AI (' + PT.modelLabel(config) + ') đã sửa theo ' + req.sent + ' nhận xét. Kiểm tra danh sách chỗ AI sửa trước khi dùng.', true);
+          stream.hidden = true;
+        }
+      } catch (e) {
+        stream.hidden = true;
+        if (e.name === 'AbortError') toast('Đã dừng');
+        else failure = e.message;
+      }
+      regenRunning = null;
+      id('regen-stop').hidden = true;
+      syncRegen();
+      showRegenError(failure);
+    }
+
+    function resetFeedback() {
+      feedback = {};
+      store.remove(K + 'feedback');
+      if (lastDiff && lastDiff.changes.length) renderDiff();
+      syncRegen();
+    }
+
+    id('regen-run').addEventListener('click', runRegen);
+    id('regen-stop').addEventListener('click', () => { if (regenRunning) regenRunning.abort(); });
+    id('regen-reset').addEventListener('click', resetFeedback);
+    id('regen-copy').addEventListener('click', () => copyText(regen.text, 'Đã copy JSON mới'));
+    id('regen-download').addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([regen.text], { type: 'application/json' }));
+      const link = el('a');
+      link.href = url;
+      link.download = 'generated.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    id('regen-use').addEventListener('click', () => {
+      modified.setText(regen.text);
+      toast('Đã đưa JSON mới vào ô Modified để so sánh với Original');
+    });
+    id('regen-context').value = store.get(K + 'regenContext', '');
+    id('regen-context').addEventListener('input', () => { store.setLater(K + 'regenContext', id('regen-context').value); syncRegen(); });
+
     /* ---- điều khiển ---- */
     id('sample').addEventListener('click', () => {
       original.setText(JSON.stringify(SAMPLE_ORIGINAL, null, 2));
@@ -251,6 +482,12 @@
       review = null;
       store.remove(K + 'review');
       showAiError('');
+      if (regenRunning) regenRunning.abort();
+      regen = null;
+      store.remove(K + 'regen');
+      showRegenError('');
+      feedback = {};
+      store.remove(K + 'feedback');
       original.setText('');
       modified.setText('');
     });
