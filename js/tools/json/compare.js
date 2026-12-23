@@ -51,7 +51,7 @@
       <div class="ai-body">
         <textarea class="field" data-id="ai-context" rows="2" aria-label="Ngữ cảnh cho AI"
           placeholder="Ngữ cảnh hoặc yêu cầu thêm (không bắt buộc), ví dụ: đây là response của API đơn hàng, chú ý tương thích ngược"></textarea>
-        <p class="hint muted">Bấm Nhận xét sẽ gửi danh sách thay đổi (path, giá trị cũ/mới) tới endpoint Azure của bạn.</p>
+        <p class="hint muted">Bấm Nhận xét sẽ gửi danh sách thay đổi (path, giá trị cũ/mới) tới Azure của bạn, theo cách gọi chọn trong tab Cấu hình.</p>
         <p class="hint warn" data-id="ai-note" hidden></p>
         <div class="error" data-id="ai-error" role="alert" hidden></div>
         <div class="md" data-id="ai-output"></div>
@@ -194,7 +194,7 @@
       aiBox.hidden = !(lastDiff && lastDiff.changes.length);
       if (aiBox.hidden || running) return;
       const config = PT.foundryConfig();
-      id('ai-model').textContent = config ? config.model : 'chưa cấu hình';
+      id('ai-model').textContent = config ? PT.modelLabel(config) : 'chưa cấu hình';
       id('ai-run').textContent = config ? (review ? 'Nhận xét lại' : 'Nhận xét') : 'Cấu hình model';
       id('ai-copy').hidden = !review;
       id('ai-output').replaceChildren(review ? markdown(review.text) : '');
@@ -214,7 +214,7 @@
       id('ai-copy').hidden = true;
       showAiError('');
       showNote(omitted);
-      id('ai-output').replaceChildren(el('p', 'muted', 'Đang chờ ' + config.model + '…'));
+      id('ai-output').replaceChildren(el('p', 'muted', 'Đang chờ ' + PT.modelLabel(config) + '…'));
       let failure = '';
       try {
         const r = await Foundry.chat(config, req.messages, {

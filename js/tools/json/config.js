@@ -7,6 +7,18 @@
     <form class="panel settings" novalidate>
       <div class="panel-head"><h2 class="panel-title">Azure AI Foundry — model nhận xét thay đổi</h2></div>
       <div class="settings-body">
+        <fieldset class="choices">
+          <legend class="field-label">Cách gọi</legend>
+          <label><input type="radio" name="az-mode" value="service"> <span><b>Qua service local</b> (khuyên dùng) <span class="muted">— key nằm trong file .env trên máy bạn, trình duyệt không giữ key</span></span></label>
+          <label><input type="radio" name="az-mode" value="direct"> <span><b>Gọi thẳng Azure</b> <span class="muted">— không cần cài gì, key lưu trên trình duyệt</span></span></label>
+        </fieldset>
+        <div class="mode" data-mode="service">
+          <label class="field-label" for="az-service">Địa chỉ service</label>
+          <input class="field mono" id="az-service" type="url" autocomplete="off" spellcheck="false">
+          <p class="hint muted">Trong thư mục repo PowerTools: copy <code>.env.example</code> thành <code>.env</code>, điền endpoint, key, model, rồi chạy <code>npm start</code> (Node 20.12 trở lên).
+            Khi lưu cách gọi này, key cũ trên trình duyệt sẽ bị xoá.</p>
+        </div>
+        <div class="mode" data-mode="direct">
         <label class="field-label" for="az-endpoint">Endpoint</label>
         <input class="field mono" id="az-endpoint" type="url" autocomplete="off" spellcheck="false" placeholder="https://ten-resource.openai.azure.com">
         <p class="hint muted" id="az-url"></p>
@@ -17,6 +29,9 @@
         </div>
         <label class="field-label" for="az-model">Model <span class="muted">(tên deployment)</span></label>
         <input class="field mono" id="az-model" type="text" autocomplete="off" spellcheck="false" placeholder="gpt-5-mini">
+        <p class="hint muted">Key được lưu dạng văn bản thường trong localStorage và chỉ gửi tới endpoint ở trên. Mọi trang cùng
+          tên miền (kể cả các GitHub Pages khác của cùng tài khoản) đều đọc được localStorage này.</p>
+        </div>
         <label class="field-label" for="az-language">Ngôn ngữ nhận xét</label>
         <select class="field" id="az-language"><option value="vi">Tiếng Việt</option><option value="en">English</option></select>
         <div class="btn-group">
@@ -25,8 +40,6 @@
           <button class="btn" id="az-remove" type="button">Xoá cấu hình</button>
         </div>
         <p class="hint" id="az-status" role="status" hidden></p>
-        <p class="hint muted">Key được lưu dạng văn bản thường trong localStorage và chỉ gửi tới endpoint ở trên. Mọi trang cùng
-          tên miền (kể cả các GitHub Pages khác của cùng tài khoản) đều đọc được localStorage này, nên hãy dùng key có hạn mức thấp và không lưu trên máy dùng chung.</p>
       </div>
     </form>
     <section class="panel settings">
@@ -40,15 +53,29 @@
   /** Cấu hình đã lưu, hoặc null nếu chưa đủ. */
   PT.foundryConfig = function () {
     const c = store.get('foundry', null);
-    return c && c.endpoint && c.apiKey && c.model ? c : null;
+    if (!c) return null;
+    return (c.mode === 'service' ? c.serviceUrl : c.endpoint && c.apiKey && c.model) ? c : null;
   };
+  PT.modelLabel = (c) => (c.mode === 'service' ? 'service local' : c.model);
+
+  const local = location.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  const DEFAULT_SERVICE = local ? location.origin : 'http://localhost:8080';
 
   function mount(root) {
     root.append(fragment(HTML));
     const f = (name) => $('#az-' + name, root);
 
+    const mode = () => $('[name="az-mode"]:checked', root).value;
+    function setMode(value) {
+      $('[name="az-mode"][value="' + value + '"]', root).checked = true;
+      root.querySelectorAll('.mode').forEach((n) => { n.hidden = n.dataset.mode !== value; });
+    }
+
     function load() {
       const c = store.get('foundry', {});
+      // Cấu hình lưu từ bản cũ chưa có mode: là gọi thẳng.
+      setMode(c.mode || (c.endpoint ? 'direct' : 'service'));
+      f('service').value = c.serviceUrl || DEFAULT_SERVICE;
       f('endpoint').value = c.endpoint || '';
       f('key').value = c.apiKey || '';
       f('model').value = c.model || '';
@@ -69,7 +96,11 @@
     }
     /** Đọc form; trả về null và báo lỗi nếu chưa hợp lệ. */
     function read() {
-      const c = { endpoint: f('endpoint').value.trim(), apiKey: f('key').value.trim(), model: f('model').value.trim(), language: f('language').value };
+      if (mode() === 'service') {
+        const s = { mode: 'service', serviceUrl: f('service').value.trim(), language: f('language').value };
+        try { Foundry.resolveServiceUrl(s.serviceUrl); return s; } catch (e) { status('warn', e.message); f('service').focus(); return null; }
+      }
+      const c = { mode: 'direct', endpoint: f('endpoint').value.trim(), apiKey: f('key').value.trim(), model: f('model').value.trim(), language: f('language').value };
       let problem = '';
       let field = 'endpoint';
       try { Foundry.resolveUrl(c.endpoint); } catch (e) { problem = e.message; }
@@ -81,6 +112,7 @@
       return null;
     }
 
+    root.querySelectorAll('[name="az-mode"]').forEach((r) => r.addEventListener('change', () => { setMode(r.value); status('', ''); }));
     f('endpoint').addEventListener('input', preview);
     f('show').addEventListener('click', () => {
       const show = f('key').type === 'password';
@@ -91,13 +123,15 @@
     $('form', root).addEventListener('submit', (e) => {
       e.preventDefault();
       const c = read();
-      if (c && store.set('foundry', c)) status('ok', 'Đã lưu trên trình duyệt này.');
+      if (!c || !store.set('foundry', c)) return;
+      load();
+      status('ok', 'Đã lưu trên trình duyệt này.');
     });
     f('test').addEventListener('click', async () => {
       const c = read();
       if (!c) return;
       f('test').disabled = true;
-      status('muted', 'Đang gọi ' + c.model + '…');
+      status('muted', 'Đang gọi ' + PT.modelLabel(c) + '…');
       try {
         await Foundry.chat(c, [{ role: 'user', content: 'Reply with OK.' }]);
         status('ok', 'Kết nối thành công. Nhớ bấm Lưu nếu vừa sửa.');

@@ -1,5 +1,5 @@
 /*
- * foundry.js — gọi Azure AI Foundry (Chat Completions) trực tiếp từ trình duyệt.
+ * foundry.js — gọi Azure AI Foundry (Chat Completions), qua service local hoặc trực tiếp từ trình duyệt.
  * Global `Foundry` trong trình duyệt, hoặc require trong Node.
  */
 (function (root, factory) {
@@ -33,6 +33,16 @@
       .replace(/\/openai(\/v1)?$/, '');
     url.pathname = (/\/v1$/.test(base) ? base : base + '/openai/v1') + '/chat/completions';
     return url.href;
+  }
+
+  /** Địa chỉ service local → URL API. Chỉ nhận máy này, để dữ liệu không bị gửi nhầm đi nơi khác. */
+  function resolveServiceUrl(address) {
+    let url;
+    try { url = new URL(String(address).trim()); } catch (e) { throw new Error('Địa chỉ service không phải là URL hợp lệ'); }
+    if (url.protocol !== 'http:' || (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')) {
+      throw new Error('Địa chỉ service phải có dạng http://localhost:8080');
+    }
+    return url.origin + '/api/chat';
   }
 
   function clip(value) {
@@ -93,7 +103,7 @@
 
   function describeHttpError(status, body) {
     let detail = '';
-    try { const e = JSON.parse(body); detail = (e.error && (e.error.message || e.error.code)) || e.message || ''; } catch (e) { detail = body.slice(0, 300); }
+    try { const e = JSON.parse(body); if (e.error && e.error.source === 'service') return e.error.message; detail = (e.error && (e.error.message || e.error.code)) || e.message || ''; } catch (e) { detail = body.slice(0, 300); }
     const hint = status === 401 || status === 403 ? 'API key sai hoặc không có quyền'
       : status === 404 ? 'Sai endpoint, hoặc model không trùng tên deployment'
       : status === 429 ? 'Vượt giới hạn tần suất/quota, thử lại sau'
@@ -103,24 +113,27 @@
 
   /**
    * Gọi model và stream câu trả lời.
+   * config: { mode: 'service', serviceUrl } hoặc { endpoint, apiKey, model } để gọi thẳng Azure.
    * @returns {Promise<{text: string, finishReason: string}>}
    */
   async function chat(config, messages, options) {
     const opts = options || {};
-    const url = resolveUrl(config.endpoint);
+    const viaService = config.mode === 'service';
+    const url = viaService ? resolveServiceUrl(config.serviceUrl) : resolveUrl(config.endpoint);
     let res;
     try {
       res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'api-key': config.apiKey },
+        headers: viaService ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', 'api-key': config.apiKey },
         // Không gửi temperature/max_tokens: các model reasoning từ chối những tham số này.
-        body: JSON.stringify({ model: config.model, messages: messages, stream: true }),
+        body: JSON.stringify(viaService ? { messages: messages } : { model: config.model, messages: messages, stream: true }),
         signal: opts.signal,
         credentials: 'omit',
         referrerPolicy: 'no-referrer'
       });
     } catch (e) {
       if (e.name === 'AbortError') throw e;
+      if (viaService) throw new Error('Không kết nối được tới service local ' + new URL(url).origin + '. Kiểm tra đã chạy npm start chưa, và trình duyệt có đang chặn truy cập mạng nội bộ không.');
       throw new Error('Không kết nối được tới ' + new URL(url).host + '. Kiểm tra endpoint, mạng/firewall, hoặc endpoint không cho phép gọi từ trình duyệt (CORS).');
     }
     if (!res.ok) throw new Error(describeHttpError(res.status, await res.text()));
@@ -152,5 +165,5 @@
     return { text: text, finishReason: finishReason };
   }
 
-  return { resolveUrl: resolveUrl, buildReview: buildReview, createSseReader: createSseReader, chat: chat };
+  return { resolveUrl: resolveUrl, resolveServiceUrl: resolveServiceUrl, buildReview: buildReview, createSseReader: createSseReader, chat: chat };
 }));

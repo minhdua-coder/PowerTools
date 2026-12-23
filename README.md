@@ -16,15 +16,33 @@ Mỗi tool là một mục trên menu; các chức năng của tool nằm trong 
 
 ## Cấu hình Azure AI Foundry
 
-Vào **JSON → Cấu hình**, nhập endpoint, API key và model (tên deployment). Endpoint nhận `https://<resource>.openai.azure.com`, `https://<resource>.services.ai.azure.com` (kể cả dạng `/api/projects/...`), hoặc URL `chat/completions` đầy đủ kèm `api-version`.
+Chọn cách gọi trong **JSON → Cấu hình**. Cả hai cách chỉ gửi danh sách thay đổi, không gửi toàn bộ hai JSON.
 
-- Trình duyệt gọi thẳng endpoint và chỉ gửi danh sách thay đổi, không gửi toàn bộ hai JSON.
-- Key lưu dạng văn bản thường. Các trang GitHub Pages của cùng tài khoản dùng chung tên miền nên đọc được `localStorage` của nhau: hãy dùng key có hạn mức thấp.
+### Qua service local (khuyên dùng)
+
+`serve.js` chạy trên máy bạn, giữ key trong `.env` và forward tới Azure. Cần Node 20.12 trở lên.
+
+```bash
+cp .env.example .env   # điền AZURE_ENDPOINT, AZURE_API_KEY, AZURE_MODEL
+npm start              # http://localhost:8080
+```
+
+Dùng luôn trang tại `http://localhost:8080`, hoặc dùng bản GitHub Pages với địa chỉ service đó (trình duyệt có thể hỏi quyền truy cập mạng nội bộ; Safari thường chặn, khi đó hãy mở trang localhost).
+
+- Service chỉ nghe trên `127.0.0.1`, chỉ nhận trang có trong `ALLOWED_ORIGINS`, không ghi log nội dung.
+- Endpoint, key, model cố định theo `.env`: trình duyệt không đọc được key, cũng không đổi được nơi gửi.
+- Mặc định `ALLOWED_ORIGINS` cho phép `https://minhdua-coder.github.io`, tức mọi trang Pages của tài khoản này gọi được service (nhưng không lấy được key). Để trống nếu chỉ dùng localhost.
+
+### Gọi thẳng Azure
+
+Nhập endpoint, API key và model (tên deployment) trên trang. Key lưu dạng văn bản thường trong `localStorage`, các trang GitHub Pages của cùng tài khoản đọc được của nhau: hãy dùng key có hạn mức thấp.
+
+Endpoint (cả hai cách) nhận `https://<resource>.openai.azure.com`, `https://<resource>.services.ai.azure.com` (kể cả dạng `/api/projects/...`), hoặc URL `chat/completions` đầy đủ kèm `api-version`.
 
 ## Chạy và deploy
 
 ```bash
-npm start        # http://localhost:8080
+npm start        # trang + service tại http://localhost:8080
 npm test
 npm run build    # tạo dist/
 ```
