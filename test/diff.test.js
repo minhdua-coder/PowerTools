@@ -40,12 +40,12 @@ test('diff: gốc là giá trị nguyên thuỷ', () => {
   assert.deepEqual(toJsonPatch(r.changes), [{ op: 'replace', path: '', value: 2 }]);
 });
 
-test('diff: mảng object có path dạng items[1].id', () => {
+test('diff: mảng object ghép theo id, id khác nhau là phần tử khác', () => {
   const a = parse('{"items":[{"id":1,"updatedAt":"2024-01-01"},{"id":2,"updatedAt":"2024-01-02"}],"active":true}');
   const b = parse('{"items":[{"id":1,"updatedAt":"2025-06-30"},{"id":3,"updatedAt":"2025-06-30"}],"active":"yes"}');
   const r = diff(a, b);
   assert.deepEqual(summary(r), [
-    'modified:items[0].updatedAt', 'modified:items[1].id', 'modified:items[1].updatedAt', 'modified:active'
+    'modified:items[0].updatedAt', 'removed:items[1]', 'added:items[1]', 'modified:active'
   ]);
 });
 
@@ -59,12 +59,37 @@ test('diff: key có ký tự đặc biệt hiển thị dạng ["..."]', () => {
   assert.deepEqual(r.changes.map((c) => c.pathString), ['["a.b"]', '["c d"].e']);
 });
 
+/* ------------------------------------------------ Căn mảng theo nội dung */
+
+test('diff: chèn một giá trị vào giữa mảng chỉ báo một ADDED (không lệch phần sau)', () => {
+  const required = ['id', 'name', 'type', 'status', 'score', 'applicationData', 'documents'];
+  const a = { items: { required } };
+  const b = { items: { required: required.slice(0, 5).concat('rationale', required.slice(5)) } };
+  assert.deepEqual(summary(diff(a, b)), ['added:items.required[5]']);
+  assert.deepEqual(summary(diff(b, a)), ['removed:items.required[5]']);
+});
+
+test('diff: mảng object chèn ở giữa được ghép theo id', () => {
+  const a = parse('[{"id":1,"v":"a"},{"id":2,"v":"b"},{"id":3,"v":"c"}]');
+  const b = parse('[{"id":1,"v":"a"},{"id":9,"v":"new"},{"id":2,"v":"B"},{"id":3,"v":"c"}]');
+  const r = diff(a, b);
+  assert.deepEqual(summary(r), ['added:[1]', 'modified:[2].v']);
+  const m = r.changes[1];
+  assert.deepEqual([m.oldPath, m.newPath], [[1, 'v'], [2, 'v']]);
+});
+
+test('diff: mảng object không có id được ghép với object giống nhất', () => {
+  const a = parse('[{"t":"x","n":1},{"t":"y","n":2}]');
+  const b = parse('[{"t":"z","n":0,"q":1},{"t":"x","n":1},{"t":"y","n":3}]');
+  assert.deepEqual(summary(diff(a, b)), ['added:[0]', 'modified:[2].n']);
+});
+
 /* ------------------------------------------------------- Ignore Array Order */
 
 test('ignoreArrayOrder: [1,2,3] và [3,2,1]', () => {
   const a = parse('{"b":2,"a":[1,2,3]}');
   const b = parse('{"a":[3,2,1],"b":2}');
-  assert.deepEqual(summary(diff(a, b)), ['modified:a[0]', 'modified:a[2]']);
+  assert.deepEqual(summary(diff(a, b)), ['removed:a[0]', 'removed:a[1]', 'added:a[1]', 'added:a[2]']);
   assert.equal(diff(a, b, { ignoreArrayOrder: true }).changes.length, 0);
 });
 
@@ -79,7 +104,7 @@ test('ignoreArrayOrder: object trong mảng được so sâu và bỏ qua thứ 
   const a = parse('[{"id":1,"v":"x"},{"id":2,"v":"y"}]');
   const b = parse('[{"v":"y","id":2},{"v":"z","id":1}]');
   const r = diff(a, b, { ignoreArrayOrder: true });
-  assert.deepEqual(summary(r), ['modified:[0].v']);
+  assert.deepEqual(summary(r), ['modified:[1].v']);
 });
 
 test('ignoreArrayOrder: áp dụng cho mảng lồng nhau', () => {

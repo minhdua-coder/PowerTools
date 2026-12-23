@@ -31,9 +31,26 @@
     return node !== null && typeof node === 'object' ? node : null;
   }
 
+  /** Thứ tự thực hiện: từ vị trí sau ra trước, nhánh con trước cha, chèn sau cùng; để index còn lại không bị lệch. */
+  function compareOps(x, y) {
+    const p = x.at;
+    const q = y.at;
+    const len = Math.min(p.length, q.length);
+    for (let k = 0; k < len; k++) {
+      if (p[k] === q[k]) continue;
+      if (typeof p[k] === 'number' && typeof q[k] === 'number') return q[k] - p[k];
+      if (typeof p[k] === 'number') return -1;
+      if (typeof q[k] === 'number') return 1;
+      return p[k] < q[k] ? -1 : 1;
+    }
+    if (p.length !== q.length) return q.length - p.length;
+    if (x.op !== y.op) return x.op === 'insert' ? 1 : y.op === 'insert' ? -1 : 0;
+    return x.op === 'insert' ? y.order - x.order : 0;
+  }
+
   /**
-   * Áp dụng tùy chọn nhanh lên bản Modified. Chỉ dùng được khi path của mọi thay đổi trỏ đúng vào bản Modified,
-   * tức là khi không bật "Ignore Array Order" (khi đó index của phần tử cũ và mới có thể khác nhau).
+   * Áp dụng tùy chọn nhanh lên bản Modified. Dùng newPath của từng thay đổi (vị trí trong bản mới;
+   * với phần tử bị xoá là chỗ nó sẽ nằm nếu giữ lại), nên đúng cả khi mảng được căn theo nội dung.
    * @param {*} modified        JSON bản mới
    * @param {Array} changes     danh sách thay đổi từ JsonDiff.diff
    * @param {Object} feedback   { [keyOf(change)]: { choice?: 'old'|'new'|'remove', comment?: string } }
@@ -41,46 +58,34 @@
    */
   function applyChoices(modified, changes, feedback) {
     let result = clone(modified);
-    const sets = [];
-    const appends = [];
-    const deletes = [];
-    changes.forEach((c) => {
+    const ops = [];
+    changes.forEach((c, n) => {
       const f = feedback[keyOf(c)];
       const choice = f && f.choice;
       if (!choice || choice === 'new') return;
+      const at = c.newPath || c.path;
+      const last = (c.oldPath || c.path)[(c.oldPath || c.path).length - 1];
+      const order = typeof last === 'number' ? last : n;
       if (choice === 'old') {
-        if (c.type === 'added') deletes.push(c);
-        else if (c.type === 'removed') appends.push(c);
-        else sets.push(c);
+        if (c.type === 'added') ops.push({ op: 'delete', at });
+        else if (c.type === 'removed') ops.push({ op: 'insert', at, value: c.oldValue, order });
+        else ops.push({ op: 'set', at, value: c.oldValue });
       } else if (c.type !== 'removed') {
-        deletes.push(c); // xóa cả hai: field đã bị bỏ ở bản mới thì không còn gì để xóa
+        ops.push({ op: 'delete', at }); // xóa cả hai: field đã bị bỏ ở bản mới thì không còn gì để xóa
       }
     });
-
-    sets.forEach((c) => {
-      if (!c.path.length) { result = clone(c.oldValue); return; }
-      const parent = parentOf(result, c.path);
-      if (parent) parent[c.path[c.path.length - 1]] = clone(c.oldValue);
-    });
-    // Đưa lại phần tử đã bị bỏ: với mảng thì nối vào cuối theo đúng thứ tự cũ.
-    appends.sort((x, y) => { const a = x.path[x.path.length - 1]; const b = y.path[y.path.length - 1]; return typeof a === 'number' && typeof b === 'number' ? a - b : 0; });
-    appends.forEach((c) => {
-      const parent = parentOf(result, c.path);
+    ops.sort(compareOps);
+    ops.forEach((o) => {
+      if (!o.at.length) { result = o.op === 'delete' ? null : clone(o.value); return; }
+      const parent = parentOf(result, o.at);
       if (!parent) return;
-      const last = c.path[c.path.length - 1];
-      if (Array.isArray(parent)) parent.splice(Math.min(last, parent.length), 0, clone(c.oldValue));
-      else parent[last] = clone(c.oldValue);
-    });
-    // Xóa từ index lớn xuống nhỏ để các index còn lại không bị lệch.
-    const indexOf = (c) => { const last = c.path[c.path.length - 1]; return typeof last === 'number' ? last : -1; };
-    deletes.sort((x, y) => indexOf(y) - indexOf(x));
-    deletes.forEach((c) => {
-      if (!c.path.length) { result = null; return; }
-      const parent = parentOf(result, c.path);
-      if (!parent) return;
-      const last = c.path[c.path.length - 1];
-      if (Array.isArray(parent)) parent.splice(last, 1);
-      else delete parent[last];
+      const last = o.at[o.at.length - 1];
+      if (Array.isArray(parent)) {
+        if (o.op === 'insert') parent.splice(Math.min(last, parent.length), 0, clone(o.value));
+        else if (o.op === 'delete') parent.splice(last, 1);
+        else parent[last] = clone(o.value);
+      } else if (o.op === 'delete') delete parent[last];
+      else parent[last] = clone(o.value);
     });
     return result;
   }

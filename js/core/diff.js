@@ -167,11 +167,21 @@
 
   /* ------------------------------------------------------------------ diff */
 
+  // Field dùng để nhận ra "cùng một phần tử" trong mảng object, như jsondiffpatch dùng objectHash.
+  var ID_KEYS = ['id', '_id', 'uuid', 'key', 'code', 'name'];
+  // Mảng quá lớn thì không căn theo nội dung (tốn bộ nhớ), quay về so theo vị trí.
+  var MAX_ALIGN_CELLS = 4000000;
+  var MAX_PAIR_CELLS = 250000; // ghép theo độ giống nhau tốn hơn, giới hạn chặt hơn
+
   /**
    * @param {*} a  JSON gốc (Original)
    * @param {*} b  JSON mới (Modified)
    * @param {{ignoreArrayOrder?: boolean, ignorePaths?: string[]}} [options]
    * @returns {{changes: Array, counts: {added:number, removed:number, modified:number}, invalidPatterns: string[]}}
+   *
+   * Mỗi thay đổi có: type, path (path hiển thị), pathString, oldValue, newValue,
+   *  oldPath (vị trí trong bản gốc) và newPath (vị trí trong bản mới; với removed là chỗ phần tử sẽ nằm nếu giữ lại).
+   * Mảng được căn theo nội dung giống Git: chèn một phần tử chỉ báo một ADDED, không làm lệch các phần tử phía sau.
    */
   function diff(a, b, options) {
     var opts = options || {};
@@ -183,17 +193,20 @@
     function isIgnored(path) { return trackPath && ignore.test(path); }
     function child(path, seg) { return path.concat([seg]); }
 
-    function emit(type, path, oldValue, newValue) {
+    function emit(type, oldPath, newPath, oldValue, newValue) {
+      var path = type === 'removed' ? oldPath : newPath;
       changes.push({
         type: type,
         path: path,
         pathString: formatPath(path),
+        oldPath: oldPath,
+        newPath: newPath,
         oldValue: oldValue,
         newValue: newValue
       });
     }
 
-    // Chuỗi chuẩn hoá của một giá trị: dùng để ghép phần tử giống nhau khi bỏ qua thứ tự mảng.
+    // Chuỗi chuẩn hoá của một giá trị: hai giá trị bằng nhau (bỏ qua thứ tự key, path bị bỏ qua) có cùng chuỗi.
     function canon(v, path) {
       var kind = kindOf(v);
       var i;
@@ -203,7 +216,7 @@
           var cp = trackPath ? child(path, i) : path;
           if (!isIgnored(cp)) items.push(canon(v[i], cp));
         }
-        items.sort();
+        if (unordered) items.sort();
         return '[' + items.join(',') + ']';
       }
       if (kind === 'object') {
@@ -218,100 +231,216 @@
       return JSON.stringify(v);
     }
 
-    function walkObject(x, y, path) {
+    function identity(v) {
+      if (kindOf(v) !== 'object') return null;
+      for (var k = 0; k < ID_KEYS.length; k++) {
+        var val = v[ID_KEYS[k]];
+        if (hasOwn.call(v, ID_KEYS[k]) && val !== null && typeof val !== 'object') return ID_KEYS[k] + '=' + JSON.stringify(val);
+      }
+      return null;
+    }
+
+    /** Điểm ghép hai phần tử không bằng nhau thành một cặp MODIFIED; 0 = không ghép (coi là xoá + thêm). */
+    function pairScore(x, y, px, py) {
+      var kx = kindOf(x);
+      var ky = kindOf(y);
+      var ix = identity(x);
+      var iy = identity(y);
+      if (ix || iy) return ix === iy ? 3 : 0;
+      if (kx === 'object' && ky === 'object') {
+        var keys = Object.keys(x);
+        var union = keys.length;
+        var common = 0;
+        var same = 0;
+        Object.keys(y).forEach(function (key) { if (!hasOwn.call(x, key)) union++; });
+        keys.forEach(function (key) {
+          if (!hasOwn.call(y, key)) return;
+          common++;
+          if (canon(x[key], child(px, key)) === canon(y[key], child(py, key))) same++;
+        });
+        if (!union) return 1;
+        var s = (common + same) / (2 * union);
+        return s >= 0.3 ? s : 0;
+      }
+      if (kx === 'array' && ky === 'array') return 0.5;
+      if (kx === 'object' || ky === 'object' || kx === 'array' || ky === 'array') return 0;
+      return kx === ky ? 0.5 : 0.4;
+    }
+
+    /**
+     * Ghép các phần tử còn lẻ của hai bên, giữ thứ tự (không bắt chéo) và tối đa tổng điểm.
+     * @returns {Array<[number, number]>} các cặp [vị trí trong xs, vị trí trong ys]
+     */
+    function pairUp(x, y, xs, ys, pa, pb) {
+      var n = xs.length;
+      var m = ys.length;
+      if (!n || !m) return [];
+      if (n * m > MAX_PAIR_CELLS) {
+        var simple = [];
+        for (var s = 0; s < Math.min(n, m); s++) {
+          if (pairScore(x[xs[s]], y[ys[s]], child(pa, xs[s]), child(pb, ys[s])) > 0) simple.push([s, s]);
+        }
+        return simple;
+      }
+      var score = [];
+      var best = [];
+      var i;
+      var j;
+      for (i = 0; i <= n; i++) best.push(new Float64Array(m + 1));
+      for (i = 0; i < n; i++) {
+        score.push(new Float64Array(m));
+        for (j = 0; j < m; j++) score[i][j] = pairScore(x[xs[i]], y[ys[j]], child(pa, xs[i]), child(pb, ys[j]));
+      }
+      for (i = n - 1; i >= 0; i--) {
+        for (j = m - 1; j >= 0; j--) {
+          var take = score[i][j] > 0 ? score[i][j] + best[i + 1][j + 1] : 0;
+          best[i][j] = Math.max(take, best[i + 1][j], best[i][j + 1]);
+        }
+      }
+      var pairs = [];
+      i = 0;
+      j = 0;
+      while (i < n && j < m) {
+        if (score[i][j] > 0 && best[i][j] === score[i][j] + best[i + 1][j + 1]) { pairs.push([i, j]); i++; j++; }
+        else if (best[i][j] === best[i + 1][j]) i++;
+        else j++;
+      }
+      return pairs;
+    }
+
+    function walkObject(x, y, pa, pb) {
       var key;
-      var p;
       for (key in x) {
         if (!hasOwn.call(x, key)) continue;
-        p = child(path, key);
-        if (isIgnored(p)) continue;
-        if (hasOwn.call(y, key)) walk(x[key], y[key], p);
-        else emit('removed', p, x[key], undefined);
+        var cpa = child(pa, key);
+        var cpb = child(pb, key);
+        if (hasOwn.call(y, key)) { if (!isIgnored(cpb)) walk(x[key], y[key], cpa, cpb); }
+        else if (!isIgnored(cpa)) emit('removed', cpa, cpb, x[key], undefined);
       }
       for (key in y) {
         if (!hasOwn.call(y, key) || hasOwn.call(x, key)) continue;
-        p = child(path, key);
-        if (!isIgnored(p)) emit('added', p, undefined, y[key]);
+        var np = child(pb, key);
+        if (!isIgnored(np)) emit('added', child(pa, key), np, undefined, y[key]);
       }
     }
 
-    function walkArrayPositional(x, y, path) {
-      var common = Math.min(x.length, y.length);
+    /** Một đoạn lệch giữa hai phần tử khớp nhau: ghép cặp phần tử giống nhất, còn lại là xoá / thêm. */
+    // nextX / nextY: vị trí (trong bản gốc / bản mới) của phần tử ngay sau đoạn lệch.
+    function walkGap(x, y, xs, ys, nextX, nextY, pa, pb) {
+      var pairs = pairUp(x, y, xs, ys, pa, pb);
+      var i = 0;
+      var j = 0;
+      function flush(toI, toJ) {
+        // Phần tử bị xoá, nếu giữ lại, sẽ nằm ngay trước phần tử bản mới kế tiếp.
+        for (; i < toI; i++) emit('removed', child(pa, xs[i]), child(pb, j < ys.length ? ys[j] : nextY), x[xs[i]], undefined);
+        for (; j < toJ; j++) emit('added', child(pa, i < xs.length ? xs[i] : nextX), child(pb, ys[j]), undefined, y[ys[j]]);
+      }
+      pairs.forEach(function (p) {
+        flush(p[0], p[1]);
+        walk(x[xs[i]], y[ys[j]], child(pa, xs[i]), child(pb, ys[j]));
+        i++;
+        j++;
+      });
+      flush(xs.length, ys.length);
+    }
+
+    function walkArrayOrdered(x, y, pa, pb) {
+      var xs = [];
+      var ys = [];
       var i;
-      for (i = 0; i < common; i++) {
-        var p = child(path, i);
-        if (!isIgnored(p)) walk(x[i], y[i], p);
+      var j;
+      for (i = 0; i < x.length; i++) if (!isIgnored(child(pa, i))) xs.push(i);
+      for (j = 0; j < y.length; j++) if (!isIgnored(child(pb, j))) ys.push(j);
+      var cx = xs.map(function (k) { return canon(x[k], child(pa, k)); });
+      var cy = ys.map(function (k) { return canon(y[k], child(pb, k)); });
+
+      // Bỏ phần đầu và phần cuối giống nhau, chỉ căn LCS phần giữa.
+      var start = 0;
+      while (start < cx.length && start < cy.length && cx[start] === cy[start]) start++;
+      var endX = cx.length;
+      var endY = cy.length;
+      while (endX > start && endY > start && cx[endX - 1] === cy[endY - 1]) { endX--; endY--; }
+      var n = endX - start;
+      var m = endY - start;
+      var matches = []; // [vị trí trong xs, vị trí trong ys]
+      if (n && m && n * m <= MAX_ALIGN_CELLS) {
+        var lcs = [];
+        for (i = 0; i <= n; i++) lcs.push(new Uint32Array(m + 1));
+        for (i = n - 1; i >= 0; i--) {
+          for (j = m - 1; j >= 0; j--) {
+            lcs[i][j] = cx[start + i] === cy[start + j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+          }
+        }
+        i = 0;
+        j = 0;
+        while (i < n && j < m) {
+          if (cx[start + i] === cy[start + j]) { matches.push([start + i, start + j]); i++; j++; }
+          else if (lcs[i + 1][j] >= lcs[i][j + 1]) i++;
+          else j++;
+        }
       }
-      for (i = common; i < x.length; i++) {
-        var rp = child(path, i);
-        if (!isIgnored(rp)) emit('removed', rp, x[i], undefined);
-      }
-      for (i = common; i < y.length; i++) {
-        var ap = child(path, i);
-        if (!isIgnored(ap)) emit('added', ap, undefined, y[i]);
-      }
+      matches.push([endX, endY]); // chốt: phần cuối giống nhau
+      var lastX = start;
+      var lastY = start;
+      matches.forEach(function (mt) {
+        var nextX = mt[0] < xs.length ? xs[mt[0]] : x.length;
+        var nextY = mt[1] < ys.length ? ys[mt[1]] : y.length;
+        if (mt[0] > lastX || mt[1] > lastY) walkGap(x, y, xs.slice(lastX, mt[0]), ys.slice(lastY, mt[1]), nextX, nextY, pa, pb);
+        lastX = mt[0] + 1;
+        lastY = mt[1] + 1;
+      });
     }
 
-    function walkArrayUnordered(x, y, path) {
+    function walkArrayUnordered(x, y, pa, pb) {
       var i;
       var j;
       // 1) ghép các phần tử giống hệt nhau (bất kể vị trí)
       var buckets = new Map();
       for (j = 0; j < y.length; j++) {
-        if (isIgnored(child(path, j))) continue;
-        var cj = canon(y[j], trackPath ? child(path, j) : path);
+        var jp = child(pb, j);
+        if (isIgnored(jp)) continue;
+        var cj = canon(y[j], jp);
         if (!buckets.has(cj)) buckets.set(cj, []);
         buckets.get(cj).push(j);
       }
       var matchedB = new Set();
-      var leftoverA = [];
+      var leftA = [];
       for (i = 0; i < x.length; i++) {
-        var ip = child(path, i);
+        var ip = child(pa, i);
         if (isIgnored(ip)) continue;
-        var queue = buckets.get(canon(x[i], trackPath ? ip : path));
+        var queue = buckets.get(canon(x[i], ip));
         if (queue && queue.length) matchedB.add(queue.shift());
-        else leftoverA.push(i);
+        else leftA.push(i);
       }
-      // 2) phần tử còn lại: ghép theo thứ tự với phần tử cùng kiểu của bên kia → so sánh sâu hơn
-      var queues = new Map();
-      for (j = 0; j < y.length; j++) {
-        if (matchedB.has(j) || isIgnored(child(path, j))) continue;
-        var kind = kindOf(y[j]);
-        if (!queues.has(kind)) queues.set(kind, []);
-        queues.get(kind).push(j);
-      }
+      var leftB = [];
+      for (j = 0; j < y.length; j++) if (!matchedB.has(j) && !isIgnored(child(pb, j))) leftB.push(j);
+      // 2) phần còn lại: ghép theo id/key hoặc độ giống nhau rồi so sâu; phần tử bị xoá nếu giữ lại thì nối vào cuối
+      var pairs = pairUp(x, y, leftA, leftB, pa, pb);
+      var pairedA = new Set();
       var pairedB = new Set();
-      for (var n = 0; n < leftoverA.length; n++) {
-        i = leftoverA[n];
-        var q = queues.get(kindOf(x[i]));
-        if (q && q.length) {
-          j = q.shift();
-          pairedB.add(j);
-          walk(x[i], y[j], child(path, i));
-        } else {
-          emit('removed', child(path, i), x[i], undefined);
-        }
-      }
-      for (j = 0; j < y.length; j++) {
-        if (matchedB.has(j) || pairedB.has(j) || isIgnored(child(path, j))) continue;
-        emit('added', child(path, j), undefined, y[j]);
-      }
+      pairs.forEach(function (p) {
+        pairedA.add(p[0]);
+        pairedB.add(p[1]);
+        walk(x[leftA[p[0]]], y[leftB[p[1]]], child(pa, leftA[p[0]]), child(pb, leftB[p[1]]));
+      });
+      leftA.forEach(function (k, n) { if (!pairedA.has(n)) emit('removed', child(pa, k), child(pb, y.length), x[k], undefined); });
+      leftB.forEach(function (k, n) { if (!pairedB.has(n)) emit('added', child(pa, x.length), child(pb, k), undefined, y[k]); });
     }
 
-    function walk(x, y, path) {
+    function walk(x, y, pa, pb) {
       var kx = kindOf(x);
       var ky = kindOf(y);
-      if (kx !== ky) { emit('modified', path, x, y); return; }
-      if (kx === 'object') { walkObject(x, y, path); return; }
+      if (kx !== ky) { emit('modified', pa, pb, x, y); return; }
+      if (kx === 'object') { walkObject(x, y, pa, pb); return; }
       if (kx === 'array') {
-        if (unordered) walkArrayUnordered(x, y, path);
-        else walkArrayPositional(x, y, path);
+        if (unordered) walkArrayUnordered(x, y, pa, pb);
+        else walkArrayOrdered(x, y, pa, pb);
         return;
       }
-      if (x !== y) emit('modified', path, x, y);
+      if (x !== y) emit('modified', pa, pb, x, y);
     }
 
-    walk(a, b, []);
+    walk(a, b, [], []);
 
     var counts = { added: 0, removed: 0, modified: 0 };
     changes.forEach(function (c) { counts[c.type]++; });
@@ -336,21 +465,23 @@
 
   /**
    * Chuyển danh sách thay đổi thành JSON Patch (RFC 6902).
-   * Thứ tự: replace → remove (chỉ số mảng giảm dần) → add (chỉ số mảng tăng dần), nên áp dụng lần lượt
-   * lên JSON gốc sẽ ra JSON mới (khi không dùng tuỳ chọn bỏ qua).
+   * Thứ tự: remove (theo vị trí bản gốc, chỉ số giảm dần) → add (theo vị trí bản mới, tăng dần) → replace (vị trí bản mới),
+   * nên áp dụng lần lượt lên JSON gốc sẽ ra JSON mới (khi không dùng tuỳ chọn bỏ qua).
    */
   function toJsonPatch(changes) {
     var replaces = [];
     var removes = [];
     var adds = [];
     changes.forEach(function (c) {
-      if (c.type === 'modified') replaces.push({ path: c.path, op: { op: 'replace', path: toPointer(c.path), value: c.newValue } });
-      else if (c.type === 'added') adds.push({ path: c.path, op: { op: 'add', path: toPointer(c.path), value: c.newValue } });
-      else removes.push({ path: c.path, op: { op: 'remove', path: toPointer(c.path) } });
+      var oldPath = c.oldPath || c.path;
+      var newPath = c.newPath || c.path;
+      if (c.type === 'modified') replaces.push({ path: newPath, op: { op: 'replace', path: toPointer(newPath), value: c.newValue } });
+      else if (c.type === 'added') adds.push({ path: newPath, op: { op: 'add', path: toPointer(newPath), value: c.newValue } });
+      else removes.push({ path: oldPath, op: { op: 'remove', path: toPointer(oldPath) } });
     });
     removes.sort(function (x, y) { return comparePaths(x.path, y.path, true); });
     adds.sort(function (x, y) { return comparePaths(x.path, y.path, false); });
-    return replaces.concat(removes, adds).map(function (e) { return e.op; });
+    return removes.concat(adds, replaces).map(function (e) { return e.op; });
   }
 
   return {

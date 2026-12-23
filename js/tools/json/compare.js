@@ -345,7 +345,7 @@
     const hasChoice = (c) => !!(feedback[Regen.keyOf(c)] || {}).choice;
     function reviewed() { return lastDiff ? lastDiff.changes.filter((c) => feedback[Regen.keyOf(c)]) : []; }
     function needsAi(items) {
-      return items.some(hasComment) || !!id('regen-context').value.trim() || (id('array').checked && items.length > 0);
+      return items.some(hasComment) || !!id('regen-context').value.trim();
     }
     function showRegenError(text) { id('regen-error').hidden = !text; id('regen-error').textContent = text || ''; }
     function showRegenNote(text) { id('regen-note').hidden = !text; id('regen-note').textContent = text || ''; }
@@ -401,9 +401,8 @@
     async function runRegen() {
       if (!lastDiff) return;
       const items = reviewed();
-      const applied = !id('array').checked;
-      const modifiedValue = modified.analysis.value;
-      const base = applied ? Regen.applyChoices(modifiedValue, lastDiff.changes, feedback) : modifiedValue;
+      const applied = true; // tùy chọn nhanh luôn áp dụng được trên máy, kể cả khi bỏ qua thứ tự mảng
+      const base = Regen.applyChoices(modified.analysis.value, lastDiff.changes, feedback);
       showRegenError('');
       if (!needsAi(items)) {
         finishRegen(base, base, 'Đã áp dụng ' + items.length + ' tùy chọn nhanh ngay trên máy, không cần gọi AI.', false);
@@ -429,7 +428,7 @@
         const parsed = Regen.extractJson(r.text);
         if (!parsed.ok) failure = parsed.error + (r.finishReason === 'length' ? ' (câu trả lời bị cắt do giới hạn độ dài).' : '. Câu trả lời gốc ở bên dưới.');
         else {
-          const extra = applied && items.some(hasChoice) ? 'Tùy chọn nhanh đã áp dụng trên máy, ' : '';
+          const extra = items.some(hasChoice) ? 'Tùy chọn nhanh đã áp dụng trên máy, ' : '';
           finishRegen(parsed.value, base, extra + 'AI (' + PT.modelLabel(config) + ') đã sửa theo ' + req.sent + ' nhận xét. Kiểm tra danh sách chỗ AI sửa trước khi dùng.', true);
           stream.hidden = true;
         }

@@ -65,3 +65,52 @@ test('extractJson đọc được code block, JSON trần và báo lỗi', () =>
   assert.equal(extractJson('```json\n{"a": \n```').ok, false);
   assert.equal(extractJson('không có gì').ok, false);
 });
+
+test('applyChoices: đúng vị trí khi mảng được căn theo nội dung', () => {
+  const a = { required: ['id', 'name', 'applicationData', 'documents'] };
+  const b = { required: ['id', 'name', 'rationale', 'applicationData', 'documents', 'extra'] };
+  const d = diff(a, b);
+  const pick = (choice) => { const f = {}; d.changes.forEach((c) => { f[keyOf(c)] = { choice }; }); return f; };
+  assert.deepEqual(applyChoices(b, d.changes, pick('old')), a);
+  assert.deepEqual(applyChoices(b, d.changes, pick('new')), b);
+  assert.deepEqual(applyChoices(b, d.changes, fb(d, { 'required[2]': { choice: 'remove' } })), { required: ['id', 'name', 'applicationData', 'documents', 'extra'] });
+  const back = diff(b, a); // chiều ngược lại: phần tử bị xoá ở giữa được đưa lại đúng chỗ
+  const keep = {};
+  back.changes.forEach((c) => { keep[keyOf(c)] = { choice: 'old' }; });
+  assert.deepEqual(applyChoices(a, back.changes, keep), b);
+});
+
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function randomJson(r, depth) {
+  const t = Math.floor(r() * (depth > 3 ? 4 : 8));
+  switch (t) {
+    case 0: return Math.floor(r() * 5);
+    case 1: return ['a', 'b', 'c'][Math.floor(r() * 3)];
+    case 2: return r() < 0.5;
+    case 3: return null;
+    case 4: case 5: return Array.from({ length: Math.floor(r() * 5) }, () => randomJson(r, depth + 1));
+    case 6: return { id: Math.floor(r() * 4), v: randomJson(r, depth + 1) };
+    default: {
+      const o = {};
+      for (let k = Math.floor(r() * 4); k > 0; k--) o[['k1', 'k2', 'k3', 'k4'][Math.floor(r() * 4)]] = randomJson(r, depth + 1);
+      return o;
+    }
+  }
+}
+
+test('applyChoices: chọn "giữ bản cũ" hết luôn ra bản gốc, "giữ bản mới" ra bản mới (ngẫu nhiên 500 cặp)', () => {
+  const r = rng(777);
+  for (let n = 0; n < 500; n++) {
+    const a = randomJson(r, 0);
+    const b = randomJson(r, 0);
+    for (const unordered of [false, true]) {
+      const d = diff(a, b, { ignoreArrayOrder: unordered });
+      const all = (choice) => { const f = {}; d.changes.forEach((c) => { f[keyOf(c)] = { choice }; }); return f; };
+      const ctx = JSON.stringify({ a, b, unordered });
+      const old = applyChoices(b, d.changes, all('old'));
+      if (unordered) assert.equal(diff(a, old, { ignoreArrayOrder: true }).changes.length, 0, ctx);
+      else assert.deepEqual(old, a, ctx);
+      assert.deepEqual(applyChoices(b, d.changes, all('new')), b, ctx);
+    }
+  }
+});
