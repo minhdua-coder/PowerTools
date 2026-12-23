@@ -1,0 +1,118 @@
+/* Trang Cài đặt: cấu hình Azure AI Foundry và dữ liệu lưu trên trình duyệt. */
+(function () {
+  'use strict';
+  const { $, fragment, store, toast } = PT;
+
+  const HTML = `
+    <form class="panel settings" novalidate>
+      <div class="panel-head"><h2 class="panel-title">Azure AI Foundry</h2></div>
+      <div class="settings-body">
+        <label class="field-label" for="az-endpoint">Endpoint</label>
+        <input class="field mono" id="az-endpoint" type="url" autocomplete="off" spellcheck="false" placeholder="https://ten-resource.openai.azure.com">
+        <p class="hint muted" id="az-url"></p>
+        <label class="field-label" for="az-key">API key</label>
+        <div class="with-btn">
+          <input class="field mono" id="az-key" type="password" autocomplete="off" spellcheck="false">
+          <button class="btn" id="az-show" type="button" aria-pressed="false">Hiện</button>
+        </div>
+        <label class="field-label" for="az-model">Model <span class="muted">(tên deployment)</span></label>
+        <input class="field mono" id="az-model" type="text" autocomplete="off" spellcheck="false" placeholder="gpt-5-mini">
+        <label class="field-label" for="az-language">Ngôn ngữ nhận xét</label>
+        <select class="field" id="az-language"><option value="vi">Tiếng Việt</option><option value="en">English</option></select>
+        <div class="btn-group">
+          <button class="btn primary" type="submit">Lưu</button>
+          <button class="btn" id="az-test" type="button">Kiểm tra kết nối</button>
+          <button class="btn" id="az-remove" type="button">Xoá cấu hình</button>
+        </div>
+        <p class="hint" id="az-status" role="status" hidden></p>
+        <p class="hint muted">Key được lưu dạng văn bản thường trong localStorage và chỉ gửi tới endpoint ở trên. Mọi trang cùng
+          tên miền (kể cả các GitHub Pages khác của cùng tài khoản) đều đọc được localStorage này, nên hãy dùng key có hạn mức thấp và không lưu trên máy dùng chung.</p>
+      </div>
+    </form>
+    <section class="panel settings">
+      <div class="panel-head"><h2 class="panel-title">Dữ liệu trên trình duyệt</h2></div>
+      <div class="settings-body">
+        <p>Nội dung các ô, tuỳ chọn, nhận xét gần nhất và cấu hình Azure đều chỉ nằm trên trình duyệt này.</p>
+        <div class="btn-group"><button class="btn danger" id="clear-all" type="button">Xoá toàn bộ dữ liệu</button></div>
+      </div>
+    </section>`;
+
+  /** Cấu hình đã lưu, hoặc null nếu chưa đủ. */
+  PT.foundryConfig = function () {
+    const c = store.get('foundry', null);
+    return c && c.endpoint && c.apiKey && c.model ? c : null;
+  };
+
+  function mount(root) {
+    root.append(fragment(HTML));
+    const f = (name) => $('#az-' + name, root);
+
+    function load() {
+      const c = store.get('foundry', {});
+      f('endpoint').value = c.endpoint || '';
+      f('key').value = c.apiKey || '';
+      f('model').value = c.model || '';
+      f('language').value = c.language || 'vi';
+      preview();
+    }
+    function preview() {
+      let text = 'Dán endpoint từ Azure AI Foundry, hoặc URL chat/completions đầy đủ.';
+      if (f('endpoint').value.trim()) {
+        try { text = 'Sẽ gọi: ' + Foundry.resolveUrl(f('endpoint').value); } catch (e) { text = e.message; }
+      }
+      f('url').textContent = text;
+    }
+    function status(kind, text) {
+      f('status').hidden = !text;
+      f('status').className = 'hint ' + kind;
+      f('status').textContent = text;
+    }
+    /** Đọc form; trả về null và báo lỗi nếu chưa hợp lệ. */
+    function read() {
+      const c = { endpoint: f('endpoint').value.trim(), apiKey: f('key').value.trim(), model: f('model').value.trim(), language: f('language').value };
+      let problem = '';
+      let field = 'endpoint';
+      try { Foundry.resolveUrl(c.endpoint); } catch (e) { problem = e.message; }
+      if (!problem && !/^[\x21-\x7e]+$/.test(c.apiKey)) { problem = c.apiKey ? 'API key chứa ký tự không hợp lệ' : 'Chưa nhập API key'; field = 'key'; }
+      if (!problem && !c.model) { problem = 'Chưa nhập model'; field = 'model'; }
+      if (!problem) return c;
+      status('warn', problem);
+      f(field).focus();
+      return null;
+    }
+
+    f('endpoint').addEventListener('input', preview);
+    f('show').addEventListener('click', () => {
+      const show = f('key').type === 'password';
+      f('key').type = show ? 'text' : 'password';
+      f('show').textContent = show ? 'Ẩn' : 'Hiện';
+      f('show').setAttribute('aria-pressed', String(show));
+    });
+    $('form', root).addEventListener('submit', (e) => {
+      e.preventDefault();
+      const c = read();
+      if (c && store.set('foundry', c)) status('ok', 'Đã lưu trên trình duyệt này.');
+    });
+    f('test').addEventListener('click', async () => {
+      const c = read();
+      if (!c) return;
+      f('test').disabled = true;
+      status('muted', 'Đang gọi ' + c.model + '…');
+      try {
+        await Foundry.chat(c, [{ role: 'user', content: 'Reply with OK.' }]);
+        status('ok', 'Kết nối thành công. Nhớ bấm Lưu nếu vừa sửa.');
+      } catch (e) { status('warn', e.message); }
+      f('test').disabled = false;
+    });
+    f('remove').addEventListener('click', () => { store.remove('foundry'); load(); status('ok', 'Đã xoá cấu hình.'); });
+    $('#clear-all', root).addEventListener('click', () => {
+      if (!confirm('Xoá toàn bộ dữ liệu và cấu hình của PowerTools trên trình duyệt này?')) return;
+      store.clearAll();
+      location.reload();
+    });
+    load();
+    return {};
+  }
+
+  PT.register({ id: 'settings', group: 'Hệ thống', title: 'Cài đặt', description: 'Cấu hình lưu trên trình duyệt', mount });
+})();

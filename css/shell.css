@@ -1,0 +1,49 @@
+/* Khung PowerTools và phần bổ sung; styles.css giữ nguyên nền từ JsonCompare. */
+.brand { color: var(--ink); text-decoration: none; }
+#nav { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.nav-group { display: flex; align-items: center; gap: 4px; }
+.nav-title { color: var(--muted); font-size: .8rem; margin-right: 4px; }
+.nav-link { color: var(--ink); text-decoration: none; font-size: .92rem; padding: 6px 11px; border-radius: 8px; }
+.nav-link:hover { background: var(--surface-2); }
+.nav-link[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.tool-head { padding-top: 22px; }
+.tool-head h1 { font-size: 1.4rem; line-height: 1.3; letter-spacing: -.01em; }
+
+.mono { font-family: var(--font-mono); font-size: .88rem; }
+.hint.ok { color: var(--added); background: var(--added-soft); padding: 8px 12px; border-radius: 8px; }
+.note { margin-top: 12px; min-height: 1.5em; }
+.btn.danger { color: var(--removed); border-color: var(--removed); }
+.extra { display: contents; }
+.panel-foot { flex-wrap: wrap; }
+
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.segmented button { font: 500 .9rem/1 var(--font-ui); padding: 10px 14px; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.segmented button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.segmented button:focus-visible { outline-offset: -2px; }
+
+/* ô văn bản thường: tự xuống dòng nên không hiện số dòng */
+.is-plain .gutter { display: none; }
+.is-plain .editor { grid-template-columns: minmax(0, 1fr); }
+.is-plain .input { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ai { margin-top: 22px; }
+.ai-body, .settings-body { padding: 14px 16px 16px; display: grid; gap: 10px; }
+.ai .error { border: 0; border-radius: 8px; }
+.md { max-width: 80ch; overflow-wrap: anywhere; }
+.md:empty { display: none; }
+.md > * { margin: 0 0 8px; }
+.md h4 { margin-top: 14px; font-size: 1rem; }
+.md ul, .md ol { padding-left: 22px; }
+.md-code { font: .82rem/1.5 var(--font-mono); background: var(--surface-2); padding: 10px 12px; border-radius: 8px; overflow: auto; }
+
+.settings { max-width: 720px; margin-top: 18px; }
+.settings-body .field-label { margin-top: 6px; }
+.settings-body .hint { overflow-wrap: anywhere; }
+.settings-body .btn-group { flex-wrap: wrap; margin-top: 8px; }
+.with-btn { display: flex; gap: 8px; }
+
+@media (max-width: 640px) {
+  .bar { gap: 8px 16px; }
+  #nav { order: 1; width: 100%; }
+}
