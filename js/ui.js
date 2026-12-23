@@ -147,5 +147,11 @@ window.PT = (function () {
     return out;
   }
 
-  return { store, $, el, fragment, debounce, toast, copyText, markdown, tools, register: (tool) => tools.push(tool) };
+  /** Thêm một tool (một mục trên menu). */
+  function register(tool) { tools.push(Object.assign({ views: [] }, tool)); }
+
+  /** Thêm một chức năng (tab) vào tool: { id, title, mount(root), remember? }. */
+  function registerView(toolId, view) { tools.find((t) => t.id === toolId).views.push(view); }
+
+  return { store, $, el, fragment, debounce, toast, copyText, markdown, tools, register, registerView };
 })();

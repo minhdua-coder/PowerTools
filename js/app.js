@@ -1,51 +1,69 @@
-/* app.js — khung trang: menu, định tuyến theo hash (#/json/compare), theme, full width. */
+/* app.js — khung trang: menu tool, tab trong tool, định tuyến theo hash (#/json/compare), theme, full width. */
 (function () {
   'use strict';
   const { $, el, store, tools } = PT;
   const main = $('#main');
   const nav = $('#nav');
-  const mounted = new Map();
+  const tabs = $('#tabs');
+  const mounted = new Map(); // 'json/compare' → { root, api }
+  let currentTool = null;
 
-  let group = null;
-  tools.forEach((t) => {
-    if (!group || group.dataset.name !== t.group) {
-      group = el('div', 'nav-group');
-      group.dataset.name = t.group;
-      group.append(el('span', 'nav-title', t.group));
-      nav.append(group);
-    }
-    const a = el('a', 'nav-link', t.title);
-    a.href = '#/' + t.id;
-    a.title = t.description;
-    group.append(a);
-  });
-
-  /** Hiện một tool (dựng lần đầu khi cần) và trả về API của nó. */
-  function show(tool) {
-    if (!mounted.has(tool.id)) {
-      const root = el('div', 'tool');
-      main.append(root);
-      mounted.set(tool.id, { root, api: tool.mount(root) });
-    }
-    mounted.forEach((m, id) => { m.root.hidden = id !== tool.id; });
-    const { api } = mounted.get(tool.id);
-    if (api.show) api.show();
-    nav.querySelectorAll('.nav-link').forEach((a) => {
-      if (a.hash === '#/' + tool.id) a.setAttribute('aria-current', 'page');
+  function link(className, title, href) {
+    const a = el('a', className, title);
+    a.href = href;
+    return a;
+  }
+  function markCurrent(parent, href) {
+    parent.querySelectorAll('a').forEach((a) => {
+      if (a.hash === href) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    $('#tool-title').textContent = tool.group === 'JSON' ? 'JSON ' + tool.title : tool.title;
-    $('#tool-desc').textContent = tool.description;
-    document.title = $('#tool-title').textContent + ' · PowerTools';
-    if (tool.id !== 'settings') store.set('lastTool', tool.id);
+  }
+
+  tools.forEach((t) => {
+    const a = link('nav-link', t.title, '#/' + t.id);
+    a.title = t.description;
+    nav.append(a);
+  });
+
+  /** Hiện một chức năng của tool (dựng lần đầu khi cần) và trả về API của nó. */
+  function show(tool, view) {
+    const key = tool.id + '/' + view.id;
+    if (currentTool !== tool) {
+      currentTool = tool;
+      $('#tool-title').textContent = tool.title;
+      $('#tool-desc').textContent = tool.description;
+      tabs.replaceChildren(...tool.views.map((v) => link('tab', v.title, '#/' + tool.id + '/' + v.id)));
+      markCurrent(nav, '#/' + tool.id);
+    }
+    markCurrent(tabs, '#/' + key);
+    if (!mounted.has(key)) {
+      const root = el('div', 'view');
+      main.append(root);
+      mounted.set(key, { root, api: view.mount(root) });
+    }
+    mounted.forEach((m, k) => { m.root.hidden = k !== key; });
+    document.title = view.title + ' · ' + tool.title + ' · PowerTools';
+    if (view.remember !== false) {
+      store.set('lastTool', tool.id);
+      store.set('lastView.' + tool.id, view.id);
+    }
+    const { api } = mounted.get(key);
+    if (api.show) api.show();
     return api;
   }
-  const find = (id) => tools.find((t) => t.id === id);
-  PT.open = (id) => { location.hash = '#/' + id; return show(find(id)); };
 
-  function route() {
-    show(find(location.hash.replace(/^#\/?/, '')) || find(store.get('lastTool', '')) || tools[0]);
+  /** '#/json/compare' → tool và tab; thiếu phần nào thì mở lại phần dùng gần nhất. */
+  function resolve(path) {
+    const [toolId, viewId] = path.split('/');
+    const byId = (list, id) => list.find((x) => x.id === id);
+    const tool = byId(tools, toolId) || byId(tools, store.get('lastTool', '')) || tools[0];
+    const view = byId(tool.views, viewId) || byId(tool.views, store.get('lastView.' + tool.id, '')) || tool.views[0];
+    return [tool, view];
   }
+  PT.open = (path) => { location.hash = '#/' + path; return show(...resolve(path)); };
+
+  const route = () => show(...resolve(location.hash.replace(/^#\/?/, '')));
   window.addEventListener('hashchange', route);
 
   const root = document.documentElement;

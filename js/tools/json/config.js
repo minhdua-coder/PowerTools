@@ -1,11 +1,11 @@
-/* Trang Cài đặt: cấu hình Azure AI Foundry và dữ liệu lưu trên trình duyệt. */
+/* Tab Cấu hình của tool JSON: cấu hình Azure AI Foundry và dữ liệu lưu trên trình duyệt. */
 (function () {
   'use strict';
   const { $, fragment, store, toast } = PT;
 
   const HTML = `
     <form class="panel settings" novalidate>
-      <div class="panel-head"><h2 class="panel-title">Azure AI Foundry</h2></div>
+      <div class="panel-head"><h2 class="panel-title">Azure AI Foundry — model nhận xét thay đổi</h2></div>
       <div class="settings-body">
         <label class="field-label" for="az-endpoint">Endpoint</label>
         <input class="field mono" id="az-endpoint" type="url" autocomplete="off" spellcheck="false" placeholder="https://ten-resource.openai.azure.com">
@@ -114,5 +114,5 @@
     return {};
   }
 
-  PT.register({ id: 'settings', group: 'Hệ thống', title: 'Cài đặt', description: 'Cấu hình lưu trên trình duyệt', mount });
+  PT.registerView('json', { id: 'config', title: 'Cấu hình', remember: false, mount });
 })();

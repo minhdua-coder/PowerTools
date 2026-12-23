@@ -195,7 +195,7 @@
       if (aiBox.hidden || running) return;
       const config = PT.foundryConfig();
       id('ai-model').textContent = config ? config.model : 'chưa cấu hình';
-      id('ai-run').textContent = config ? (review ? 'Nhận xét lại' : 'Nhận xét') : 'Cấu hình Azure';
+      id('ai-run').textContent = config ? (review ? 'Nhận xét lại' : 'Nhận xét') : 'Cấu hình model';
       id('ai-copy').hidden = !review;
       id('ai-output').replaceChildren(review ? markdown(review.text) : '');
       const stale = review && review.signature !== signature();
@@ -204,7 +204,7 @@
 
     async function runReview() {
       const config = PT.foundryConfig();
-      if (!config) { location.hash = '#/settings'; return; }
+      if (!config) { location.hash = '#/json/config'; return; }
       const sig = signature();
       const req = Foundry.buildReview(lastDiff, { language: config.language, context: id('ai-context').value });
       const omitted = req.omitted ? 'Quá nhiều thay đổi: chỉ gửi ' + req.sent + '/' + (req.sent + req.omitted) + ' thay đổi đầu tiên.' : '';
@@ -300,10 +300,10 @@
     compare();
 
     return {
-      show: syncReview, // cấu hình có thể vừa đổi ở trang Cài đặt
+      show: syncReview, // cấu hình có thể vừa đổi ở tab Cấu hình
       receive(side, text) { (side === 'original' ? original : modified).setText(text); }
     };
   }
 
-  PT.register({ id: 'json/compare', group: 'JSON', title: 'Compare', description: 'So sánh hai JSON theo cấu trúc dữ liệu', mount });
+  PT.registerView('json', { id: 'compare', title: 'Compare', mount });
 })();

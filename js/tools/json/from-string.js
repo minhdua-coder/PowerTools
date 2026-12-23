@@ -96,5 +96,5 @@
     return {};
   }
 
-  PT.register({ id: 'json/from-string', group: 'JSON', title: 'From String', description: 'Chuyển chuỗi đã escape thành JSON và ngược lại', mount });
+  PT.registerView('json', { id: 'from-string', title: 'From String', mount });
 })();
