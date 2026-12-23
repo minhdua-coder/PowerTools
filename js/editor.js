@@ -61,6 +61,18 @@
     return (n / 1048576).toFixed(1) + ' MB';
   }
 
+  /** Đọc file theo BOM: UTF-16 LE/BE (Notepad 'Unicode') hoặc UTF-8; không có BOM thì đoán UTF-16 qua byte 0. */
+  function decodeFile(bytes) {
+    let enc = 'utf-8';
+    let start = 0;
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) { enc = 'utf-16le'; start = 2; }
+    else if (bytes[0] === 0xfe && bytes[1] === 0xff) { enc = 'utf-16be'; start = 2; }
+    else if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3;
+    else if (bytes.length > 3 && bytes[1] === 0 && bytes[3] === 0 && bytes[0] !== 0) enc = 'utf-16le';
+    else if (bytes.length > 3 && bytes[0] === 0 && bytes[2] === 0 && bytes[1] !== 0) enc = 'utf-16be';
+    return new TextDecoder(enc).decode(bytes.subarray(start));
+  }
+
   function analyzeJson(text) {
     if (!text.trim()) return { status: 'empty' };
     const r = Parser.tryParse(text);
@@ -159,7 +171,7 @@
       const file = fileInput.files[0];
       if (!file) return;
       try {
-        editor.setText((await file.text()).replace(/^\uFEFF/, ''));
+        editor.setText(decodeFile(new Uint8Array(await file.arrayBuffer())));
         toast('Đã nạp ' + file.name);
       } catch (e) { toast('Không đọc được file này'); }
       fileInput.value = '';

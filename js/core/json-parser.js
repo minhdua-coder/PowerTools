@@ -190,52 +190,159 @@
     return run(String(text), false);
   }
 
-  // Chuỗi chứa object/array JSON → cây tương ứng; ngược lại trả về null.
-  function expandString(value) {
-    if (!/^\s*[[{]/.test(value)) return null;
-    try { return run(value, true); } catch (e) {
+  /**
+   * JSON bị cắt cụt (thiếu phần cuối) → văn bản đã tự đóng chuỗi và ngoặc. Trả về null nếu không cứu được.
+   * Chỉ dùng để xem: phần bị mất không khôi phục được.
+   */
+  function closeTruncated(text) {
+    const stack = []; // mỗi phần tử: { c: '{' | '[', expectKey: boolean, afterKey: boolean }
+    let inStr = false;
+    let strIsKey = false;
+    for (let k = 0; k < text.length; k++) {
+      const c = text[k];
+      if (inStr) {
+        if (c === '\\') { k++; continue; }
+        if (c === '"') {
+          inStr = false;
+          if (strIsKey && stack.length) stack[stack.length - 1].afterKey = true;
+        }
+        continue;
+      }
+      if (c === '"') {
+        inStr = true;
+        const top = stack[stack.length - 1];
+        strIsKey = !!(top && top.c === '{' && top.expectKey);
+        if (top) top.expectKey = false;
+        continue;
+      }
+      if (c === '{' || c === '[') stack.push({ c: c, expectKey: c === '{', afterKey: false });
+      else if (c === '}' || c === ']') stack.pop();
+      else if (c === ',' && stack.length) {
+        const top = stack[stack.length - 1];
+        if (top.c === '{') top.expectKey = true;
+      } else if (c === ':' && stack.length) stack[stack.length - 1].afterKey = false;
+    }
+    if (!inStr && stack.length === 0) return null; // không phải bị cắt cụt
+    let out = text;
+    const top = stack[stack.length - 1];
+    if (inStr) {
+      // Bỏ escape dở dang ở cuối: một dấu \ lẻ, hoặc \u chưa đủ 4 chữ số.
+      out = out.replace(/((?:^|[^\\])(?:\\\\)*)\\(?:u[0-9a-fA-F]{0,3})?$/, '$1');
+      out += '"';
+      if (strIsKey) out += ': null';
+    } else {
+      out = out.replace(/\s+$/, '');
+      // Số hoặc true/false/null bị cắt giữa chừng: bỏ đi cho chắc.
+      out = out.replace(/(?:-?\d+(?:\.\d*)?(?:[eE][+-]?\d*)?|-|\b[tfn][a-z]*)$/, (m) =>
+        (/^(?:true|false|null)$/.test(m) || /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(m) ? m : ''));
+      out = out.replace(/\s+$/, '');
+      if (/[,]$/.test(out)) out = out.slice(0, -1);
+      else if (/:$/.test(out)) out += ' null';
+      else if (top && top.c === '{' && top.afterKey && /"$/.test(out)) out += ': null';
+    }
+    for (let k = stack.length - 1; k >= 0; k--) out += stack[k].c === '{' ? '}' : ']';
+    try { run(out, true); return out; } catch (e) {
       if (e instanceof JsonSyntaxError) return null;
       throw e;
     }
   }
 
-  function writeNode(node, indent, level, sortKeys, expand) {
-    if (expand && typeof node === 'string') {
-      const inner = expandString(node);
-      if (inner !== null) return writeNode(inner, indent, level, sortKeys, expand);
+  // Chuỗi chứa object/array JSON → cây tương ứng; ngược lại trả về null.
+  function expandString(value, ctx, path) {
+    if (!/^\s*[[{]/.test(value)) return null;
+    try { return run(value, true); } catch (e) {
+      if (!(e instanceof JsonSyntaxError)) throw e;
+      if (!ctx.repair) return null;
+      // Chỉ cứu khi lỗi nằm ở cuối chuỗi (bị cắt), không sửa JSON sai ở giữa.
+      if (!/end of input|Unterminated string/.test(e.reason)) return null;
+      const fixed = closeTruncated(value);
+      if (fixed === null) return null;
+      ctx.stats.repaired.push(path);
+      return run(fixed, true);
     }
+  }
+
+  // "\u00e0" còn nằm nguyên dạng chữ trong giá trị chuỗi (bị escape hai lần) → ký tự thật.
+  const LITERAL_U_RE = /\\+u([0-9a-fA-F]{4})/g;
+  function decodeLiteral(s, ctx) {
+    if (s.indexOf('\\') === -1) return s;
+    return s.replace(LITERAL_U_RE, function (m, hex) {
+      ctx.stats.decoded++;
+      return String.fromCharCode(parseInt(hex, 16));
+    });
+  }
+
+  function writeString(s, ctx) {
+    let out = JSON.stringify(s);
+    if (ctx.ascii) {
+      out = out.replace(/[\u007f-\uffff]/g, function (c) { return '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'); });
+    }
+    return out;
+  }
+
+  function childPath(path, key) {
+    if (typeof key === 'number') return path + '[' + key + ']';
+    return /^[A-Za-z_$][\w$]*$/.test(key) ? path + '.' + key : path + '[' + JSON.stringify(key) + ']';
+  }
+
+  function writeNode(node, level, ctx, path) {
+    if (typeof node === 'string') {
+      if (ctx.decodeEscapes) node = decodeLiteral(node, ctx);
+      if (ctx.expand) {
+        const inner = expandString(node, ctx, path);
+        if (inner !== null) { ctx.stats.expanded++; return writeNode(inner, level, ctx, path); }
+      }
+      return writeString(node, ctx);
+    }
+    const nl = ctx.minify ? '' : '\n';
+    const sep = ctx.minify ? ':' : ': ';
     if (node instanceof OrderedObject) {
       let entries = node.entries;
       if (entries.length === 0) return '{}';
-      if (sortKeys) {
+      if (ctx.sortKeys) {
         entries = entries.slice().sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
       }
-      const pad = indent.repeat(level + 1);
+      const pad = ctx.minify ? '' : ctx.indent.repeat(level + 1);
       const parts = entries.map(function (e) {
-        return pad + JSON.stringify(e[0]) + ': ' + writeNode(e[1], indent, level + 1, sortKeys, expand);
+        const key = ctx.decodeEscapes ? decodeLiteral(e[0], ctx) : e[0];
+        return pad + writeString(key, ctx) + sep + writeNode(e[1], level + 1, ctx, childPath(path, e[0]));
       });
-      return '{\n' + parts.join(',\n') + '\n' + indent.repeat(level) + '}';
+      return '{' + nl + parts.join(',' + nl) + nl + (ctx.minify ? '' : ctx.indent.repeat(level)) + '}';
     }
     if (Array.isArray(node)) {
       if (node.length === 0) return '[]';
-      const pad = indent.repeat(level + 1);
-      const parts = node.map(function (v) { return pad + writeNode(v, indent, level + 1, sortKeys, expand); });
-      return '[\n' + parts.join(',\n') + '\n' + indent.repeat(level) + ']';
+      const pad = ctx.minify ? '' : ctx.indent.repeat(level + 1);
+      const parts = node.map(function (v, k) { return pad + writeNode(v, level + 1, ctx, childPath(path, k)); });
+      return '[' + nl + parts.join(',' + nl) + nl + (ctx.minify ? '' : ctx.indent.repeat(level)) + ']';
     }
     if (node instanceof RawNumber) return node.raw;
-    return JSON.stringify(node); // string, boolean, null
+    return JSON.stringify(node); // boolean, null
   }
 
   /**
    * Làm đẹp JSON từ văn bản gốc. Giữ thứ tự key (trừ khi sortKeys) và giữ nguyên văn các số.
-   * expandStrings: giá trị chuỗi mà bên trong là object/array JSON thì được mở ra thành JSON thật.
+   * Chữ có dấu luôn được ghi ra thành ký tự thật (\u00e0 → à), trừ khi ascii.
    * @param {string} text
-   * @param {{sortKeys?: boolean, indent?: number, expandStrings?: boolean}} [options]
+   * @param {{sortKeys?: boolean, indent?: number|string, minify?: boolean, expandStrings?: boolean,
+   *   ascii?: boolean, decodeEscapes?: boolean, repairTruncated?: boolean, stats?: object}} [options]
+   *   expandStrings: giá trị chuỗi mà bên trong là object/array JSON thì được mở ra thành JSON thật.
+   *   ascii: ghi ký tự ngoài ASCII thành \uXXXX.
+   *   decodeEscapes: "\\u00e0" còn sót dạng chữ trong chuỗi (escape hai lần) cũng được giải mã.
+   *   repairTruncated: chuỗi JSON lồng bị cắt cụt thì tự đóng ngoặc để vẫn mở được.
+   *   stats: nếu truyền vào, được điền { decoded, expanded, repaired: [đường dẫn] }.
    */
   function formatJson(text, options) {
     const opts = options || {};
-    const indent = ' '.repeat(opts.indent === undefined ? 2 : opts.indent);
-    return writeNode(run(String(text), true), indent, 0, !!opts.sortKeys, !!opts.expandStrings);
+    const indent = typeof opts.indent === 'string' ? opts.indent : ' '.repeat(opts.indent === undefined ? 2 : opts.indent);
+    const stats = opts.stats || {};
+    stats.decoded = 0;
+    stats.expanded = 0;
+    stats.repaired = [];
+    const ctx = {
+      indent: indent, minify: !!opts.minify, sortKeys: !!opts.sortKeys, expand: !!opts.expandStrings,
+      ascii: !!opts.ascii, decodeEscapes: !!opts.decodeEscapes, repair: !!opts.repairTruncated, stats: stats
+    };
+    return writeNode(run(String(text), true), 0, ctx, '$');
   }
 
   /** Không ném lỗi: trả về {ok:true,value} hoặc {ok:false,error}. */
@@ -248,5 +355,5 @@
     }
   }
 
-  return { parse: parse, tryParse: tryParse, format: formatJson, JsonSyntaxError: JsonSyntaxError };
+  return { parse: parse, tryParse: tryParse, format: formatJson, closeTruncated: closeTruncated, JsonSyntaxError: JsonSyntaxError };
 }));

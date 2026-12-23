@@ -11,6 +11,7 @@ Mỗi tool là một mục trên menu; các chức năng của tool nằm trong 
 | Tab | Tính năng |
 |---|---|
 | **Compare** | So sánh hai JSON theo cấu trúc (tích hợp từ [JsonCompare](https://github.com/minhdua-coder/JsonCompare)): Sort Keys, Ignore Array Order, Ignore Paths, JSON Patch. Nhận xét thay đổi bằng model trên Azure AI Foundry. |
+| **Format** | Làm đẹp JSON (2/4 spaces, Tab, Minify, Sort Keys). Chữ mã `\uXXXX` hiện thành chữ có dấu (hoặc giữ dạng `\uXXXX`), nhận cả JSON bị escape bằng `\"` hoặc `\u0022`, mở JSON lồng trong giá trị chuỗi, giải mã `\u` còn sót do escape hai lần, tự đóng ngoặc khi JSON bị cắt cụt (có cảnh báo). Upload đọc được file UTF-8 có BOM và UTF-16. |
 | **From String** | Gỡ chuỗi đã escape (nhiều lớp, có hoặc không có nháy ngoài) thành JSON, mở JSON lồng trong giá trị chuỗi, đưa kết quả sang Compare. Có chiều ngược lại JSON → String. |
 | **Cấu hình** | Endpoint, key, model của Azure AI Foundry; xoá dữ liệu đã lưu. |
 
