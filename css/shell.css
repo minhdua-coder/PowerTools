@@ -72,3 +72,5 @@ a.btn { display: inline-block; text-decoration: none; }
 .regen-output, .regen-stream { max-height: 420px; margin: 0; white-space: pre; }
 .regen-result { display: grid; gap: 10px; }
 .regen .md ul { margin: 0; font: .82rem/1.5 var(--font-mono); }
+/* Kết quả dạng code (YAML): giữ nguyên dòng, cuộn ngang thay vì tự xuống dòng để thụt lề không bị vỡ. */
+.is-plain.is-code .input { white-space: pre; overflow-wrap: normal; }

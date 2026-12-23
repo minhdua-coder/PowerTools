@@ -52,5 +52,24 @@
     };
   }
 
-  return { formatText: formatText };
+  /**
+   * Thông báo cho người dùng từ kết quả formatText thành công: info (đã làm gì) và warn (cần chú ý).
+   * @returns {{info: string[], warn: string[]}}
+   */
+  function notes(r) {
+    const info = [];
+    const warn = [];
+    if (r.bom) info.push('Đã bỏ ký tự BOM ở đầu.');
+    if (r.layers) info.push('Đã gỡ ' + r.layers + ' lớp chuỗi.');
+    if (r.expanded) info.push('Đã mở ' + r.expanded + ' JSON lồng trong chuỗi.');
+    if (r.decoded) info.push('Đã giải mã ' + r.decoded + ' mã \\u còn sót.');
+    if (r.cutEscapes) warn.push('Có ' + r.cutEscapes + ' mã \\u bị cắt dở ngay trước dấu đóng chuỗi, đã bỏ đi.');
+    if (r.truncated) warn.push('JSON bị cắt cụt ở cuối: đã tự đóng ngoặc để xem, phần bị mất không khôi phục được.');
+    if (r.repaired && r.repaired.length) {
+      warn.push('Chuỗi JSON ở ' + r.repaired.join(', ') + ' bị cắt cụt: đã tự đóng ngoặc để xem, phần cuối bị mất không khôi phục được.');
+    }
+    return { info: info, warn: warn };
+  }
+
+  return { formatText: formatText, notes: notes };
 }));

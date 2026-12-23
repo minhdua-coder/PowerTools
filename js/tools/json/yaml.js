@@ -1,0 +1,87 @@
+/* JSON → YAML — xem JSON dài dưới dạng YAML cho dễ đọc. Nhận cùng loại đầu vào với tab Format (escape, \uXXXX, JSON lồng, bị cắt cụt). */
+(function () {
+  'use strict';
+  const { $, fragment, store } = PT;
+  const K = 'json-yaml.';
+
+  const HTML = `
+    <section class="toolbar" aria-label="Tuỳ chọn">
+      <div class="btn-group">
+        <button class="btn" data-id="sample" type="button">Sample</button>
+        <button class="btn" data-id="clear" type="button">Clear</button>
+      </div>
+      <label class="switch" title="Giá trị chuỗi chứa object/array JSON (kể cả dấu nháy viết thành \\u0022) được mở ra thành cây YAML">
+        <input type="checkbox" data-id="expandStrings"><span class="track" aria-hidden="true"></span><span>Mở JSON lồng trong chuỗi</span>
+      </label>
+      <label class="switch" title="Chuỗi còn chứa nguyên văn \\u00e0 (bị escape hai lần) cũng được đổi thành chữ">
+        <input type="checkbox" data-id="decodeEscapes"><span class="track" aria-hidden="true"></span><span>Giải mã \\u còn sót trong chuỗi</span>
+      </label>
+      <label class="switch" title="JSON bị cắt mất phần cuối vẫn được mở để xem, phần thiếu không khôi phục được">
+        <input type="checkbox" data-id="repairTruncated"><span class="track" aria-hidden="true"></span><span>Tự đóng JSON bị cắt cụt</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" data-id="sortKeys"><span class="track" aria-hidden="true"></span><span>Sort Keys</span>
+      </label>
+    </section>
+    <section class="editors" aria-label="Đầu vào và kết quả"></section>
+    <p class="hint warn" data-id="warn" role="status" hidden></p>
+    <p class="hint muted note" data-id="info" role="status"></p>`;
+
+  // Ví dụ giả: object lồng, mảng, chuỗi nhiều dòng, chữ Việt viết bằng \uXXXX và một JSON lồng trong chuỗi.
+  const SAMPLE = '{\n  "applicant": {\n    "name": "Nguy\\u1EC5n V\\u0103n A",\n    "age": 34,\n    "active": true,\n' +
+    '    "note": "D\\u00F2ng 1: h\\u1ED3 s\\u01A1 \\u0111\\u1EE7\\nD\\u00F2ng 2: c\\u1EA7n b\\u1ED5 sung\\n",\n    "tags": ["vip", "2026-12-24", "yes"]\n  },\n' +
+    '  "documents": [\n    { "type": "CCCD", "pages": [1, 2] },\n    { "type": "Payslip", "pages": [] }\n  ],\n' +
+    '  "result": "{\\u0022status\\u0022: \\u0022Needs Review\\u0022, \\u0022score\\u0022: 0.82}",\n  "reviewer": null\n}';
+  const DEFAULTS = { expandStrings: true, decodeEscapes: true, repairTruncated: true, sortKeys: false };
+
+  function mount(root) {
+    root.append(fragment(HTML));
+    const id = (name) => $('[data-id="' + name + '"]', root);
+    const input = PT.createEditor({ title: 'JSON', filename: 'input.json', plain: true,
+      placeholder: 'Dán JSON cần xem dạng YAML, kể cả JSON bị escape như {\\u0022a\\u0022: \\u0022\\u00e0\\u0022}' });
+    const output = PT.createEditor({ title: 'YAML', filename: 'data.yaml', plain: true, readOnly: true });
+    output.node.classList.add('is-code');
+    $('.input', output.node).wrap = 'off';
+    $('.editors', root).append(input.node, output.node);
+
+    function options() {
+      const o = {};
+      Object.keys(DEFAULTS).forEach((name) => { o[name] = id(name).checked; });
+      return o;
+    }
+
+    function convert() {
+      const text = input.getText();
+      let info = [];
+      let warn = [];
+      input.showError('');
+      if (!text.trim()) output.setText('');
+      else {
+        const r = JsonYaml.toYaml(text, options());
+        output.setText(r.ok ? r.yaml : '');
+        if (!r.ok) {
+          input.showError(r.error.message + ' (cột ' + r.error.column + (r.layers ? ', tính sau khi gỡ ' + r.layers + ' lớp chuỗi' : '') + ')');
+        } else ({ info, warn } = JsonFormat.notes(r));
+      }
+      id('info').textContent = info.join(' ');
+      id('warn').textContent = warn.join(' ');
+      id('warn').hidden = !warn.length;
+    }
+
+    Object.keys(DEFAULTS).forEach((name) => {
+      id(name).checked = store.get(K + name, DEFAULTS[name]);
+      id(name).addEventListener('change', () => { store.set(K + name, id(name).checked); convert(); });
+    });
+    id('sample').addEventListener('click', () => input.setText(SAMPLE));
+    id('clear').addEventListener('click', () => input.setText(''));
+
+    input.setText(store.get(K + 'input', ''));
+    input.onChange(() => { store.setLater(K + 'input', input.getText()); convert(); });
+    convert();
+    return {
+      receive(text) { input.setText(text); }
+    };
+  }
+
+  PT.registerView('json', { id: 'yaml', title: 'YAML', mount });
+})();

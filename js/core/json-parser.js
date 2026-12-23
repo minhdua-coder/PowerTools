@@ -355,5 +355,13 @@
     }
   }
 
-  return { parse: parse, tryParse: tryParse, format: formatJson, closeTruncated: closeTruncated, JsonSyntaxError: JsonSyntaxError };
+  /** Parse JSON → cây giữ thứ tự key (OrderedObject) và nguyên văn số (RawNumber). Ném JsonSyntaxError nếu sai. */
+  function parseOrdered(text) {
+    return run(String(text), true);
+  }
+
+  return {
+    parse: parse, tryParse: tryParse, parseOrdered: parseOrdered, format: formatJson, closeTruncated: closeTruncated,
+    JsonSyntaxError: JsonSyntaxError, OrderedObject: OrderedObject, RawNumber: RawNumber
+  };
 }));

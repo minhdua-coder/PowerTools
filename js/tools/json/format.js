@@ -57,6 +57,7 @@
 
     [['→ Original', 'original'], ['→ Modified', 'modified']].forEach(([label, side]) =>
       output.addAction(label, 'valid', () => PT.open('json/compare').receive(side, output.getText()), 'Đưa sang JSON Compare'));
+    output.addAction('→ YAML', 'valid', () => PT.open('json/yaml').receive(output.getText()), 'Xem kết quả dạng YAML');
 
     function options() {
       const o = { ascii: unicode === 'ascii' };
@@ -68,8 +69,8 @@
 
     function convert() {
       const text = input.getText();
-      const info = [];
-      const warn = [];
+      let info = [];
+      let warn = [];
       input.showError('');
       if (!text.trim()) output.setText('');
       else {
@@ -77,17 +78,7 @@
         output.setText(r.ok ? r.json : '');
         if (!r.ok) {
           input.showError(r.error.message + ' (cột ' + r.error.column + (r.layers ? ', tính sau khi gỡ ' + r.layers + ' lớp chuỗi' : '') + ')');
-        } else {
-          if (r.bom) info.push('Đã bỏ ký tự BOM ở đầu.');
-          if (r.layers) info.push('Đã gỡ ' + r.layers + ' lớp chuỗi.');
-          if (r.expanded) info.push('Đã mở ' + r.expanded + ' JSON lồng trong chuỗi.');
-          if (r.decoded) info.push('Đã giải mã ' + r.decoded + ' mã \\u còn sót.');
-          if (r.cutEscapes) warn.push('Có ' + r.cutEscapes + ' mã \\u bị cắt dở ngay trước dấu đóng chuỗi, đã bỏ đi.');
-          if (r.truncated) warn.push('JSON bị cắt cụt ở cuối: đã tự đóng ngoặc để xem, phần bị mất không khôi phục được.');
-          if (r.repaired.length) {
-            warn.push('Chuỗi JSON ở ' + r.repaired.join(', ') + ' bị cắt cụt: đã tự đóng ngoặc để xem, phần cuối bị mất không khôi phục được.');
-          }
-        }
+        } else ({ info, warn } = JsonFormat.notes(r));
       }
       id('info').textContent = info.join(' ');
       id('warn').textContent = warn.join(' ');
