@@ -20,17 +20,20 @@ Chọn cách gọi trong **JSON → Cấu hình**. Cả hai cách chỉ gửi da
 
 ### Qua service local (khuyên dùng)
 
-`serve.js` chạy trên máy bạn, giữ key trong `.env` và forward tới Azure. Cần Node 20.12 trở lên.
+Đây là cách mặc định. Service chạy trên máy bạn, giữ key trong file cấu hình và forward tới Azure. Cần Node.js 20.12 trở lên.
 
-```bash
-cp .env.example .env   # điền AZURE_ENDPOINT, AZURE_API_KEY, AZURE_MODEL
-npm start              # http://localhost:8080
-```
+1. Vào **JSON → Cấu hình**, bấm **Tải service cho Windows (.zip)** rồi giải nén.
+2. Điền `AZURE_ENDPOINT`, `AZURE_API_KEY`, `AZURE_MODEL` vào `config.env`.
+3. Bấm đúp `start.bat` và giữ cửa sổ đó mở.
 
-Dùng luôn trang tại `http://localhost:8080`, hoặc dùng bản GitHub Pages với địa chỉ service đó (trình duyệt có thể hỏi quyền truy cập mạng nội bộ; Safari thường chặn, khi đó hãy mở trang localhost).
+Trang tự kết nối tới `http://localhost:47821`; nếu đổi `PORT` thì sửa địa chỉ service trong tab Cấu hình.
+
+Gói zip dành cho Windows. Trên macOS/Linux, hoặc nếu đã clone repo: `cp .env.example .env`, điền thông tin rồi `npm start`.
+
+Dùng luôn trang tại `http://localhost:47821`, hoặc dùng bản GitHub Pages với địa chỉ service đó (trình duyệt có thể hỏi quyền truy cập mạng nội bộ; Safari thường chặn, khi đó hãy mở trang localhost).
 
 - Service chỉ nghe trên `127.0.0.1`, chỉ nhận trang có trong `ALLOWED_ORIGINS`, không ghi log nội dung.
-- Endpoint, key, model cố định theo `.env`: trình duyệt không đọc được key, cũng không đổi được nơi gửi.
+- Endpoint, key, model cố định theo file cấu hình: trình duyệt không đọc được key, cũng không đổi được nơi gửi.
 - Mặc định `ALLOWED_ORIGINS` cho phép `https://minhdua-coder.github.io`, tức mọi trang Pages của tài khoản này gọi được service (nhưng không lấy được key). Để trống nếu chỉ dùng localhost.
 
 ### Gọi thẳng Azure
@@ -42,9 +45,9 @@ Endpoint (cả hai cách) nhận `https://<resource>.openai.azure.com`, `https:/
 ## Chạy và deploy
 
 ```bash
-npm start        # trang + service tại http://localhost:8080
+npm start        # trang + service tại http://localhost:47821
 npm test
-npm run build    # tạo dist/
+npm run build    # tạo dist/ và dist/downloads/powertools-service.zip
 ```
 
 Push lên `main` sẽ chạy test, build và deploy (`.github/workflows/deploy.yml`). Cần bật một lần: **Settings → Pages → Source: GitHub Actions**.

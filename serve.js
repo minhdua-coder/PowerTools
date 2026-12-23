@@ -1,8 +1,8 @@
 'use strict';
 /*
- * Service local (không phụ thuộc gì): `npm start` rồi mở http://localhost:8080
+ * Service local (không phụ thuộc gì): `npm start` rồi mở http://localhost:47821
  *  - phục vụ trang PowerTools
- *  - POST /api/chat: forward tới Azure AI Foundry. Endpoint, key, model lấy từ file .env,
+ *  - POST /api/chat: forward tới Azure AI Foundry. Endpoint, key, model lấy từ config.env (bản tải về) hoặc .env,
  *    trình duyệt không bao giờ thấy key và không đổi được nơi key được gửi tới.
  */
 const http = require('node:http');
@@ -49,7 +49,7 @@ async function forward(req, res, config) {
   try { messages = JSON.parse(raw).messages; } catch { /* báo lỗi bên dưới */ }
   if (!Array.isArray(messages) || !messages.length) return fail(res, 400, 'Thiếu messages');
   if (!config.endpoint || !config.apiKey || !config.model) {
-    return fail(res, 503, 'Service chưa cấu hình: điền AZURE_ENDPOINT, AZURE_API_KEY, AZURE_MODEL trong file .env rồi chạy lại npm start');
+    return fail(res, 503, 'Service chưa cấu hình: điền AZURE_ENDPOINT, AZURE_API_KEY, AZURE_MODEL trong ' + (config.file || '.env') + ' rồi chạy lại service');
   }
 
   const abort = new AbortController();
@@ -99,7 +99,7 @@ function createService(config) {
     // Chỉ các trang trong danh sách mới được dùng API; trang web lạ không gọi ké được.
     const origin = req.headers.origin;
     if (!hosts.some((h) => origin === 'http://' + h) && !config.allowedOrigins.includes(origin)) {
-      fail(res, 403, 'Origin không được phép: ' + (origin || '(không có)') + '. Thêm vào ALLOWED_ORIGINS trong .env nếu cần');
+      fail(res, 403, 'Origin không được phép: ' + (origin || '(không có)') + '. Thêm vào ALLOWED_ORIGINS trong cấu hình service nếu cần');
       return;
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -118,24 +118,31 @@ function createService(config) {
 }
 
 function main() {
-  const envFile = path.join(ROOT, '.env');
-  if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+  if (!process.loadEnvFile) { console.error('Cần Node.js 20.12 trở lên, đang dùng ' + process.version); process.exit(1); }
+  const file = ['config.env', '.env'].find((name) => fs.existsSync(path.join(ROOT, name)));
+  if (file) process.loadEnvFile(path.join(ROOT, file));
   const env = process.env;
   const config = {
+    file,
     endpoint: (env.AZURE_ENDPOINT || '').trim(),
     apiKey: (env.AZURE_API_KEY || '').trim(),
     model: (env.AZURE_MODEL || '').trim(),
     allowedOrigins: (env.ALLOWED_ORIGINS === undefined ? 'https://minhdua-coder.github.io' : env.ALLOWED_ORIGINS)
       .split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
   };
-  let target = 'CHƯA CẤU HÌNH — copy .env.example thành .env rồi điền thông tin';
+  let target = 'CHƯA CẤU HÌNH — ' + (file ? 'điền thông tin vào ' + file : 'copy .env.example thành .env rồi điền thông tin');
   if (config.endpoint) {
     try { target = new URL(resolveUrl(config.endpoint)).host + ' · ' + (config.model || 'thiếu AZURE_MODEL') + (config.apiKey ? '' : ' · thiếu AZURE_API_KEY'); }
     catch (e) { console.error('AZURE_ENDPOINT: ' + e.message); process.exit(1); }
   }
-  const port = Number(env.PORT) || 8080;
+  const port = Number(env.PORT) || 47821;
   // Chỉ nghe trên loopback: máy khác trong mạng không truy cập được.
-  createService(config).listen(port, '127.0.0.1', () => {
+  const server = createService(config);
+  server.on('error', (e) => {
+    console.error(e.code === 'EADDRINUSE' ? 'Cổng ' + port + ' đang được dùng. Đổi PORT trong cấu hình, rồi sửa địa chỉ service trong tab Cấu hình.' : e.message);
+    process.exit(1);
+  });
+  server.listen(port, '127.0.0.1', () => {
     console.log('PowerTools: http://localhost:' + port);
     console.log('Azure:      ' + target);
   });

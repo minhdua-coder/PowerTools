@@ -49,6 +49,9 @@
 .choices { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
 .choices legend { padding: 0; margin-bottom: 8px; }
 .choices label { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+.download { display: grid; gap: 10px; justify-items: start; }
+.download ol { margin: 0; padding-left: 20px; color: var(--muted); }
+a.btn { display: inline-block; text-decoration: none; }
 .with-btn { display: flex; gap: 8px; }
 
 @media (max-width: 640px) {

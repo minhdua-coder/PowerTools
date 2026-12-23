@@ -9,14 +9,21 @@
       <div class="settings-body">
         <fieldset class="choices">
           <legend class="field-label">Cách gọi</legend>
-          <label><input type="radio" name="az-mode" value="service"> <span><b>Qua service local</b> (khuyên dùng) <span class="muted">— key nằm trong file .env trên máy bạn, trình duyệt không giữ key</span></span></label>
+          <label><input type="radio" name="az-mode" value="service"> <span><b>Qua service local</b> (khuyên dùng) <span class="muted">— key nằm trong file cấu hình trên máy bạn, trình duyệt không giữ key</span></span></label>
           <label><input type="radio" name="az-mode" value="direct"> <span><b>Gọi thẳng Azure</b> <span class="muted">— không cần cài gì, key lưu trên trình duyệt</span></span></label>
         </fieldset>
         <div class="mode" data-mode="service">
           <label class="field-label" for="az-service">Địa chỉ service</label>
           <input class="field mono" id="az-service" type="url" autocomplete="off" spellcheck="false">
-          <p class="hint muted">Trong thư mục repo PowerTools: copy <code>.env.example</code> thành <code>.env</code>, điền endpoint, key, model, rồi chạy <code>npm start</code> (Node 20.12 trở lên).
-            Khi lưu cách gọi này, key cũ trên trình duyệt sẽ bị xoá.</p>
+          <p class="hint muted">Chỉ cần sửa nếu bạn đổi cổng của service. Khi lưu cách gọi này, key cũ trên trình duyệt sẽ bị xoá.</p>
+          <div class="download" id="az-download">
+            <a class="btn" href="downloads/powertools-service.zip" download>Tải service cho Windows (.zip)</a>
+            <ol class="hint">
+              <li>Giải nén, điền endpoint, key và model vào <code>config.env</code>.</li>
+              <li>Bấm đúp <code>start.bat</code> và giữ cửa sổ đó mở. Cần Node.js 20.12 trở lên.</li>
+              <li>Quay lại đây, bấm Kiểm tra kết nối.</li>
+            </ol>
+          </div>
         </div>
         <div class="mode" data-mode="direct">
         <label class="field-label" for="az-endpoint">Endpoint</label>
@@ -50,16 +57,16 @@
       </div>
     </section>`;
 
-  /** Cấu hình đã lưu, hoặc null nếu chưa đủ. */
+  const local = location.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  const DEFAULT_SERVICE = local ? location.origin : 'http://localhost:47821';
+
+  /** Cấu hình đang dùng; chưa lưu gì thì mặc định là service local. Null nếu gọi thẳng mà thiếu thông tin. */
   PT.foundryConfig = function () {
     const c = store.get('foundry', null);
-    if (!c) return null;
+    if (!c) return { mode: 'service', serviceUrl: DEFAULT_SERVICE, language: 'vi' };
     return (c.mode === 'service' ? c.serviceUrl : c.endpoint && c.apiKey && c.model) ? c : null;
   };
   PT.modelLabel = (c) => (c.mode === 'service' ? 'service local' : c.model);
-
-  const local = location.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-  const DEFAULT_SERVICE = local ? location.origin : 'http://localhost:8080';
 
   function mount(root) {
     root.append(fragment(HTML));
@@ -138,12 +145,13 @@
       } catch (e) { status('warn', e.message); }
       f('test').disabled = false;
     });
-    f('remove').addEventListener('click', () => { store.remove('foundry'); load(); status('ok', 'Đã xoá cấu hình.'); });
+    f('remove').addEventListener('click', () => { store.remove('foundry'); load(); status('ok', 'Đã xoá, trở về mặc định.'); });
     $('#clear-all', root).addEventListener('click', () => {
       if (!confirm('Xoá toàn bộ dữ liệu và cấu hình của PowerTools trên trình duyệt này?')) return;
       store.clearAll();
       location.reload();
     });
+    $('#az-download', root).hidden = local; // đang mở từ chính service thì không cần tải
     load();
     return {};
   }

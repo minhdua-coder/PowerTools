@@ -17,3 +17,26 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/(sr
 });
 fs.writeFileSync(path.join(dist, 'index.html'), html);
 console.log('Đã build dist/ phiên bản ' + version);
+
+// Gói service để tải từ tab Cấu hình. Liệt kê rõ từng file: không bao giờ gom .env/config.env thật trên máy.
+const { createZip } = require('./zip');
+const read = (...p) => fs.readFileSync(path.join(root, ...p));
+const crlf = (buf) => Buffer.from(buf.toString('utf8').replace(/\r?\n/g, '\r\n'));
+const files = [
+  { name: 'HUONG-DAN.txt', data: crlf(read('service', 'HUONG-DAN.txt')) },
+  { name: 'config.env', data: crlf(read('.env.example')) },
+  { name: 'start.bat', data: crlf(read('service', 'start.bat')) },
+  { name: 'serve.js', data: read('serve.js') },
+  { name: 'index.html', data: Buffer.from(html) }
+];
+for (const dir of ['css', 'js']) {
+  for (const e of fs.readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const file = path.join(e.parentPath || e.path, e.name);
+    files.push({ name: path.relative(root, file).split(path.sep).join('/'), data: fs.readFileSync(file) });
+  }
+}
+fs.mkdirSync(path.join(dist, 'downloads'));
+fs.writeFileSync(path.join(dist, 'downloads', 'powertools-service.zip'),
+  createZip(files.map((f) => ({ ...f, name: 'powertools-service/' + f.name }))));
+console.log('Đã đóng gói powertools-service.zip (' + files.length + ' file)');

@@ -1,0 +1,12 @@
+POWERTOOLS SERVICE
+Giữ API key trên máy bạn và forward yêu cầu nhận xét tới Azure AI Foundry.
+
+1. Cài Node.js 20.12 trở lên: https://nodejs.org
+2. Mở config.env, điền AZURE_ENDPOINT, AZURE_API_KEY, AZURE_MODEL rồi lưu.
+3. Bấm đúp start.bat và giữ cửa sổ đó mở trong lúc dùng.
+4. Mở trang PowerTools, tab JSON > Cấu hình, bấm "Kiểm tra kết nối".
+   Có thể dùng luôn trang tại http://localhost:47821
+
+Sửa config.env thì phải đóng cửa sổ rồi chạy lại start.bat.
+Nếu đổi PORT, sửa "Địa chỉ service" trong tab Cấu hình cho khớp.
+Không chia sẻ thư mục này cho người khác sau khi đã điền key.

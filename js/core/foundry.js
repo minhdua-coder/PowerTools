@@ -40,7 +40,7 @@
     let url;
     try { url = new URL(String(address).trim()); } catch (e) { throw new Error('Địa chỉ service không phải là URL hợp lệ'); }
     if (url.protocol !== 'http:' || (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')) {
-      throw new Error('Địa chỉ service phải có dạng http://localhost:8080');
+      throw new Error('Địa chỉ service phải có dạng http://localhost:47821');
     }
     return url.origin + '/api/chat';
   }
@@ -133,7 +133,7 @@
       });
     } catch (e) {
       if (e.name === 'AbortError') throw e;
-      if (viaService) throw new Error('Không kết nối được tới service local ' + new URL(url).origin + '. Kiểm tra đã chạy npm start chưa, và trình duyệt có đang chặn truy cập mạng nội bộ không.');
+      if (viaService) throw new Error('Không kết nối được tới service local ' + new URL(url).origin + '. Hãy chạy service (tải trong tab Cấu hình), kiểm tra đúng địa chỉ, và cho phép trình duyệt truy cập mạng nội bộ nếu được hỏi.');
       throw new Error('Không kết nối được tới ' + new URL(url).host + '. Kiểm tra endpoint, mạng/firewall, hoặc endpoint không cho phép gọi từ trình duyệt (CORS).');
     }
     if (!res.ok) throw new Error(describeHttpError(res.status, await res.text()));
