@@ -84,6 +84,8 @@
    * @param {{title: string, filename: string, placeholder?: string, plain?: boolean, readOnly?: boolean}} o
    *   plain: văn bản thường (tự xuống dòng, không tô màu, không kiểm tra JSON)
    *   lang: 'yaml' — tô màu YAML, không kiểm tra JSON (mặc định là JSON)
+   *   lang: 'text' — văn bản thường có số dòng, không tự xuống dòng, không tô màu, không kiểm tra JSON
+   *   accept: thuộc tính accept của ô chọn file ('' = mọi file)
    */
   PT.createEditor = function (o) {
     const node = fragment(TEMPLATE).firstElementChild;
@@ -104,9 +106,11 @@
     ta.setAttribute('aria-label', o.title);
     ta.placeholder = o.placeholder || '';
     const yaml = o.lang === 'yaml';
+    const textMode = o.lang === 'text';
     const limit = o.readOnly ? READONLY_LIMIT : PLAIN_LIMIT;
     if (o.plain) { ta.wrap = 'soft'; node.classList.add('is-plain'); badge.hidden = true; }
-    if (yaml) badge.hidden = true;
+    if (yaml || textMode) badge.hidden = true;
+    if (o.accept !== undefined) fileInput.accept = o.accept;
     if (o.readOnly) { ta.readOnly = true; act('upload').hidden = true; act('paste').hidden = true; }
 
     const editor = {
@@ -141,7 +145,7 @@
       const a = editor.analysis;
       const lines = text.split('\n');
       const errLine = a.status === 'invalid' ? a.error.line : 0;
-      const plain = !!o.plain || text.length > limit;
+      const plain = !!o.plain || textMode || text.length > limit;
 
       code.classList.toggle('plain', plain);
       if (plain) hl.innerHTML = '';
@@ -164,7 +168,7 @@
     }
 
     function refresh() {
-      editor.analysis = o.plain || yaml ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
+      editor.analysis = o.plain || yaml || textMode ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
       paint();
     }
 
@@ -192,7 +196,7 @@
       }
     });
     act('download').addEventListener('click', () => {
-      const url = URL.createObjectURL(new Blob([ta.value], { type: yaml ? 'application/yaml' : o.plain ? 'text/plain' : 'application/json' }));
+      const url = URL.createObjectURL(new Blob([ta.value], { type: yaml ? 'application/yaml' : o.plain || textMode ? 'text/plain' : 'application/json' }));
       const link = el('a');
       link.href = url;
       link.download = o.filename;
