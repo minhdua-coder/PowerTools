@@ -20,7 +20,7 @@ Mỗi tool là một mục trên menu; các chức năng của tool nằm trong 
 
 | Tab | Tính năng |
 |---|---|
-| **Diff** | So sánh hai văn bản theo dòng như `git diff`, xem hai cột hoặc một cột, có số dòng. Dùng thuật toán **histogram** của git (khớp dòng hiếm trước, vùng còn lại dùng Myers), cho kết quả giống `git diff --diff-algorithm=histogram`. Dòng sửa được ghép cặp và tô chữ khác bên trong theo từ hoặc theo ký tự (giữ nguyên chữ có dấu tiếng Việt). Khối dòng chuyển chỗ tô màu tím như `--color-moved`. Bỏ qua khoảng trắng (cuối dòng, số lượng, tất cả), hoa/thường, khác biệt dấu dựng sẵn/tổ hợp (NFC/NFD); CRLF và LF coi như nhau. Gập đoạn giống nhau (ngữ cảnh 3, 10 dòng hoặc tất cả), nhảy giữa các chỗ khác, copy hoặc tải patch `.diff`. |
+| **Compare** | So sánh hai văn bản hoặc đoạn code theo dòng như `git diff`, xem hai cột hoặc một cột, có số dòng. Dùng thuật toán **histogram** của git (khớp dòng hiếm trước, vùng còn lại dùng Myers), cho kết quả giống `git diff --diff-algorithm=histogram`. Dòng sửa được ghép cặp và tô chữ khác bên trong theo từ hoặc theo ký tự (giữ nguyên chữ có dấu tiếng Việt). Khối dòng chuyển chỗ tô màu tím như `--color-moved`. Bỏ qua khoảng trắng (cuối dòng, số lượng, tất cả), hoa/thường, khác biệt dấu dựng sẵn/tổ hợp (NFC/NFD); CRLF và LF coi như nhau. Gập đoạn giống nhau (ngữ cảnh 3, 10 dòng hoặc tất cả), nhảy giữa các chỗ khác, copy hoặc tải patch `.diff`. |
 
 ## Cấu hình Azure AI Foundry
 

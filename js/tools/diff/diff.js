@@ -1,4 +1,4 @@
-/* Text → Diff: so sánh hai văn bản như git diff (histogram), hai cột hoặc một cột, tô màu chữ khác trong dòng sửa. */
+/* DiffTools → Compare: so sánh hai văn bản hoặc code như git diff (histogram), hai cột hoặc một cột, tô màu chữ khác trong dòng sửa. */
 (function () {
   'use strict';
   const { $, el, fragment, store, debounce, copyText, toast } = PT;
@@ -107,8 +107,8 @@
   function mount(root) {
     root.append(fragment(HTML));
     const id = (name) => $('[data-id="' + name + '"]', root);
-    const left = PT.createEditor({ title: 'Bản gốc', filename: 'old.txt', lang: 'text', accept: '', placeholder: 'Dán văn bản gốc' });
-    const right = PT.createEditor({ title: 'Bản mới', filename: 'new.txt', lang: 'text', accept: '', placeholder: 'Dán văn bản mới' });
+    const left = PT.createEditor({ title: 'Bản gốc', filename: 'old.txt', lang: 'text', accept: '', placeholder: 'Dán văn bản hoặc code gốc' });
+    const right = PT.createEditor({ title: 'Bản mới', filename: 'new.txt', lang: 'text', accept: '', placeholder: 'Dán văn bản hoặc code mới' });
     $('.editors', root).append(left.node, right.node);
     const results = id('results');
 
@@ -383,5 +383,5 @@
     };
   }
 
-  PT.registerView('text', { id: 'diff', title: 'Diff', mount });
+  PT.registerView('diff', { id: 'compare', title: 'Compare', mount });
 })();
