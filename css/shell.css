@@ -140,7 +140,8 @@ a.btn { display: inline-block; text-decoration: none; }
 .splitter:hover .splitter-grip, .splitter.dragging .splitter-grip { background: var(--accent); height: 96px; }
 .splitter:focus-visible .splitter-grip { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 body.split-dragging, body.split-dragging * { cursor: col-resize !important; user-select: none !important; }
-.split-max-btn { width: 30px; height: 30px; flex: none; }
+.panel-head.has-max { position: relative; padding-right: 50px; }
+.split-max-btn { position: absolute; top: 9px; right: 10px; width: 30px; height: 30px; }
 @media (max-width: 860px) {
   .editors.split { grid-template-columns: minmax(0, 1fr); }
   .splitter { display: none; }

@@ -76,6 +76,7 @@
         if (!b) return;
         const on = p === maxed;
         b.hidden = !two && !on;
+        b.parentElement.classList.toggle('has-max', !b.hidden);
         b.setAttribute('aria-pressed', String(on));
         b.title = on ? 'Trở về hai bên (Esc)' : 'Phóng to bên này';
         b.setAttribute('aria-label', b.title);
