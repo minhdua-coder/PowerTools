@@ -35,6 +35,7 @@
 
   const TOKEN_RE = /("(?:[^"\\]|\\.)*"?)(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
   const PLAIN_LIMIT = 200000; // vượt ngưỡng này thì tắt tô màu để gõ vẫn mượt
+  const READONLY_LIMIT = 2000000; // ô chỉ xem (kết quả) không gõ được, nên vẫn tô màu tới cỡ này
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -82,6 +83,7 @@
   /**
    * @param {{title: string, filename: string, placeholder?: string, plain?: boolean, readOnly?: boolean}} o
    *   plain: văn bản thường (tự xuống dòng, không tô màu, không kiểm tra JSON)
+   *   lang: 'yaml' — tô màu YAML, không kiểm tra JSON (mặc định là JSON)
    */
   PT.createEditor = function (o) {
     const node = fragment(TEMPLATE).firstElementChild;
@@ -101,7 +103,10 @@
     q('.panel-title').textContent = o.title;
     ta.setAttribute('aria-label', o.title);
     ta.placeholder = o.placeholder || '';
+    const yaml = o.lang === 'yaml';
+    const limit = o.readOnly ? READONLY_LIMIT : PLAIN_LIMIT;
     if (o.plain) { ta.wrap = 'soft'; node.classList.add('is-plain'); badge.hidden = true; }
+    if (yaml) badge.hidden = true;
     if (o.readOnly) { ta.readOnly = true; act('upload').hidden = true; act('paste').hidden = true; }
 
     const editor = {
@@ -136,11 +141,15 @@
       const a = editor.analysis;
       const lines = text.split('\n');
       const errLine = a.status === 'invalid' ? a.error.line : 0;
-      const plain = !!o.plain || text.length > PLAIN_LIMIT;
+      const plain = !!o.plain || text.length > limit;
 
       code.classList.toggle('plain', plain);
-      hl.innerHTML = plain ? '' : lines.map((l, i) =>
-        '<div class="l' + (i + 1 === errLine ? ' err' : '') + '">' + highlightLine(l) + '</div>').join('');
+      if (plain) hl.innerHTML = '';
+      else if (yaml) hl.innerHTML = YamlHighlight.highlight(lines).map((h) => '<div class="l">' + h + '</div>').join('');
+      else {
+        hl.innerHTML = lines.map((l, i) =>
+          '<div class="l' + (i + 1 === errLine ? ' err' : '') + '">' + highlightLine(l) + '</div>').join('');
+      }
       gutter.innerHTML = lines.map((_, i) => (i + 1 === errLine ? '<span class="err-n">' + (i + 1) + '</span>' : i + 1)).join('\n');
 
       badge.textContent = a.status.toUpperCase();
@@ -155,13 +164,13 @@
     }
 
     function refresh() {
-      editor.analysis = o.plain ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
+      editor.analysis = o.plain || yaml ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
       paint();
     }
 
     const refreshLater = debounce(() => { refresh(); onChange(); }, 250);
     ta.addEventListener('input', () => {
-      if (ta.value.length > PLAIN_LIMIT) refreshLater();
+      if (ta.value.length > limit) refreshLater();
       else { refresh(); onChange(); }
     });
     ta.addEventListener('scroll', syncScroll);
@@ -183,7 +192,7 @@
       }
     });
     act('download').addEventListener('click', () => {
-      const url = URL.createObjectURL(new Blob([ta.value], { type: o.plain ? 'text/plain' : 'application/json' }));
+      const url = URL.createObjectURL(new Blob([ta.value], { type: yaml ? 'application/yaml' : o.plain ? 'text/plain' : 'application/json' }));
       const link = el('a');
       link.href = url;
       link.download = o.filename;

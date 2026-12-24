@@ -12,7 +12,7 @@ Mỗi tool là một mục trên menu; các chức năng của tool nằm trong 
 |---|---|
 | **Compare** | So sánh hai JSON theo cấu trúc (tích hợp từ [JsonCompare](https://github.com/minhdua-coder/JsonCompare)): Sort Keys, Ignore Array Order, Ignore Paths, JSON Patch. Nhận xét thay đổi bằng model trên Azure AI Foundry. |
 | **Format** | Làm đẹp JSON (2/4 spaces, Tab, Minify, Sort Keys). Chữ mã `\uXXXX` hiện thành chữ có dấu (hoặc giữ dạng `\uXXXX`), nhận cả JSON bị escape bằng `\"` hoặc `\u0022`, mở JSON lồng trong giá trị chuỗi, giải mã `\u` còn sót do escape hai lần, tự đóng ngoặc khi JSON bị cắt cụt (có cảnh báo). Upload đọc được file UTF-8 có BOM và UTF-16. |
-| **YAML** | Xem JSON dạng YAML cho dễ đọc. Nhận cùng loại đầu vào với tab Format (JSON bị escape, `\uXXXX`, JSON lồng trong chuỗi, JSON bị cắt cụt). Giữ thứ tự key và nguyên văn số, chuỗi nhiều dòng ghi dạng khối `\|`, chỉ đặt nháy khi YAML có thể đọc nhầm (`yes`, `123`, ngày tháng, `a: b`…). Tab Format có nút **→ YAML** để chuyển kết quả sang. |
+| **YAML** | Xem JSON dạng YAML cho dễ đọc, có tô màu key, chuỗi, số, true/false/null. Nhận cùng loại đầu vào với tab Format (JSON bị escape, `\uXXXX`, JSON lồng trong chuỗi, JSON bị cắt cụt). Giữ thứ tự key và nguyên văn số, chuỗi nhiều dòng ghi dạng khối `\|`, chỉ đặt nháy khi YAML có thể đọc nhầm (`yes`, `123`, ngày tháng, `a: b`…). Tab Format có nút **→ YAML** để chuyển kết quả sang. |
 | **From String** | Gỡ chuỗi đã escape (nhiều lớp, có hoặc không có nháy ngoài) thành JSON, mở JSON lồng trong giá trị chuỗi, đưa kết quả sang Compare. Có chiều ngược lại JSON → String. |
 | **Cấu hình** | Endpoint, key, model của Azure AI Foundry; xoá dữ liệu đã lưu. |
 

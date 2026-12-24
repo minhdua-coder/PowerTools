@@ -39,9 +39,7 @@
     const id = (name) => $('[data-id="' + name + '"]', root);
     const input = PT.createEditor({ title: 'JSON', filename: 'input.json', plain: true,
       placeholder: 'Dán JSON cần xem dạng YAML, kể cả JSON bị escape như {\\u0022a\\u0022: \\u0022\\u00e0\\u0022}' });
-    const output = PT.createEditor({ title: 'YAML', filename: 'data.yaml', plain: true, readOnly: true });
-    output.node.classList.add('is-code');
-    $('.input', output.node).wrap = 'off';
+    const output = PT.createEditor({ title: 'YAML', filename: 'data.yaml', lang: 'yaml', readOnly: true });
     $('.editors', root).append(input.node, output.node);
 
     function options() {
