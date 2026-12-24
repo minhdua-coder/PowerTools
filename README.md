@@ -16,7 +16,7 @@ Mỗi tool là một mục trên menu; các chức năng của tool nằm trong 
 | **From String** | Gỡ chuỗi đã escape (nhiều lớp, có hoặc không có nháy ngoài) thành JSON, mở JSON lồng trong giá trị chuỗi, đưa kết quả sang Compare. Có chiều ngược lại JSON → String. |
 | **Cấu hình** | Endpoint, key, model của Azure AI Foundry; xoá dữ liệu đã lưu. |
 
-### Text
+### DiffTools
 
 | Tab | Tính năng |
 |---|---|
