@@ -126,3 +126,22 @@ a.btn { display: inline-block; text-decoration: none; }
   .tdiff { font-size: 12px; }
   .tdiff .tx { padding: 0 6px; }
 }
+
+/* ---------- Hai ô cạnh nhau: thanh kéo + phóng to một bên (js/split.js) ---------- */
+.editors.split { position: relative; grid-template-columns: minmax(0, var(--split-a, 1fr)) minmax(0, var(--split-b, 1fr)); }
+.editors.split.is-max { grid-template-columns: minmax(0, 1fr); }
+.editors.is-max > .panel:not(.split-max) { display: none; }
+.splitter {
+  position: absolute; top: 0; bottom: 0; z-index: 3; width: 16px; /* = gap của .editors */
+  left: calc((100% - 16px) * var(--split-r, .5));
+  display: grid; place-items: center; cursor: col-resize; touch-action: none; outline: none;
+}
+.splitter-grip { width: 4px; height: 56px; max-height: 60%; border-radius: 99px; background: var(--line); transition: background .12s, height .12s; }
+.splitter:hover .splitter-grip, .splitter.dragging .splitter-grip { background: var(--accent); height: 96px; }
+.splitter:focus-visible .splitter-grip { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+body.split-dragging, body.split-dragging * { cursor: col-resize !important; user-select: none !important; }
+.split-max-btn { width: 30px; height: 30px; flex: none; }
+@media (max-width: 860px) {
+  .editors.split { grid-template-columns: minmax(0, 1fr); }
+  .splitter { display: none; }
+}

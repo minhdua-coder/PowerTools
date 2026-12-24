@@ -22,6 +22,10 @@ Mỗi tool là một mục trên menu; các chức năng của tool nằm trong 
 |---|---|
 | **Compare** | So sánh hai văn bản hoặc đoạn code theo dòng như `git diff`, xem hai cột hoặc một cột, có số dòng. Dùng thuật toán **histogram** của git (khớp dòng hiếm trước, vùng còn lại dùng Myers), cho kết quả giống `git diff --diff-algorithm=histogram`. Dòng sửa được ghép cặp và tô chữ khác bên trong theo từ hoặc theo ký tự (giữ nguyên chữ có dấu tiếng Việt). Khối dòng chuyển chỗ tô màu tím như `--color-moved`. Bỏ qua khoảng trắng (cuối dòng, số lượng, tất cả), hoa/thường, khác biệt dấu dựng sẵn/tổ hợp (NFC/NFD); CRLF và LF coi như nhau. Gập đoạn giống nhau (ngữ cảnh 3, 10 dòng hoặc tất cả), nhảy giữa các chỗ khác, copy hoặc tải patch `.diff`. |
 
+### Hai ô cạnh nhau
+
+Mọi tab có hai ô cạnh nhau (JSON Compare, Format, YAML, From String, DiffTools Compare) có thanh kéo ở giữa: rê chuột vào sẽ hiện mũi tên hai chiều, kéo để bên này rộng ra, bên kia hẹp lại (mỗi bên tối thiểu khoảng 220px). Bấm đúp vào thanh để chia đều lại; khi thanh đang được chọn, dùng phím ← → (giữ Shift để nhảy xa hơn). Nút phóng to ở góc phải đầu mỗi ô mở ô đó ra hết chiều ngang, bấm lại hoặc Esc để trở về hai bên. Tỉ lệ được nhớ riêng cho từng tab. Màn hình hẹp (dưới 860px) xếp hai ô chồng lên nhau nên không có thanh kéo, chỉ có nút phóng to.
+
 ## Cấu hình Azure AI Foundry
 
 Chọn cách gọi trong **JSON → Cấu hình**. Cả hai cách chỉ gửi danh sách thay đổi, không gửi toàn bộ hai JSON.

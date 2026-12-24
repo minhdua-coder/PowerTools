@@ -41,6 +41,8 @@
       const root = el('div', 'view');
       main.append(root);
       mounted.set(key, { root, api: view.mount(root) });
+      // Mọi khung hai ô (.editors) đều có thanh kéo và nút phóng to.
+      root.querySelectorAll('.editors').forEach((box) => PT.split(box, key));
     }
     mounted.forEach((m, k) => { m.root.hidden = k !== key; });
     document.title = view.title + ' · ' + tool.title + ' · PowerTools';
