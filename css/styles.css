@@ -151,12 +151,13 @@ body.full .wrap { max-width: none; }
 }
 .gutter .err-n { color: var(--removed); font-weight: 700; }
 .code { position: relative; min-width: 0; min-height: 0; }
-.hl, .input {
+.hl, .input, .mk {
   position: absolute; inset: 0; margin: 0; width: 100%; height: 100%;
   padding: var(--pad) var(--pad) calc(var(--pad) + var(--sb)) var(--pad);
   font: inherit; letter-spacing: 0; white-space: pre; tab-size: 2; word-wrap: normal; border: 0;
 }
 .hl { overflow: hidden; pointer-events: none; color: var(--ink); }
+.mk { overflow: hidden; pointer-events: none; color: transparent; user-select: none; }
 .hl .l { min-height: var(--lh); }
 .hl .l.err { background: var(--removed-soft); box-shadow: inset 3px 0 0 var(--removed); }
 .input {
@@ -261,3 +262,15 @@ body.full .wrap { max-width: none; }
 .gutter .gl { min-height: var(--lh); }
 .is-wrap .fold-rows { display: block; }
 .is-wrap .fc { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- xem đồng bộ JSON ↔ YAML ---------- */
+.sync-mark {
+  color: transparent; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.is-fold .mk { display: none; }
+.fr.sync .fc { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.fr.sync-first .fc { border-top-right-radius: 4px; }
+.fr.sync-last .fc { border-bottom-right-radius: 4px; }
+.is-fold .fc { flex: 1; }
+.sync-on .fold-view .fc { cursor: pointer; }

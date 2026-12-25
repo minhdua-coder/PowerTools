@@ -77,52 +77,76 @@
     return node instanceof Parser.OrderedObject ? node.entries.length === 0 : node.length === 0;
   }
 
-  /** Giá trị đứng sau "key:" hoặc "- ": phần ghi cùng dòng (kể cả dấu cách đầu) và các dòng sau. */
-  function writeValue(node, indent) {
+  const countLines = (s) => { let n = 1; for (let k = s.indexOf('\n'); k !== -1; k = s.indexOf('\n', k + 1)) n++; return n; };
+
+  /**
+   * Giá trị đứng sau "key:" hoặc "- ": phần ghi cùng dòng (kể cả dấu cách đầu) và các dòng sau.
+   * at: (tuỳ chọn) { map, path, line } — ghi lại dòng của từng giá trị con để xem đồng bộ với JSON.
+   */
+  function writeValue(node, indent, at) {
     if (isCollection(node)) {
       if (isEmpty(node)) return ' ' + (Array.isArray(node) ? '[]' : '{}');
-      return '\n' + writeBlock(node, indent);
+      return '\n' + writeBlock(node, indent, at && { map: at.map, path: at.path, line: at.line + 1 });
     }
     return ' ' + writeScalar(node, indent);
   }
 
   /** Object/array khác rỗng, mỗi dòng thụt `indent` dấu cách. */
-  function writeBlock(node, indent) {
+  function writeBlock(node, indent, at) {
     const pad = ' '.repeat(indent);
+    let line = at ? at.line : 0;
+    const child = (key, offset) => at && { map: at.map, path: at.path.concat(key), line: line + offset };
+    const mark = (c, s) => {
+      const n = countLines(s);
+      if (c) c.map.set(JSON.stringify(c.path), { start: line, end: line + n - 1, path: c.path });
+      line += n;
+      return s;
+    };
     if (Array.isArray(node)) {
-      return node.map((item) => {
+      return node.map((item, k) => {
+        const c = child(k, 0);
         if (isCollection(item) && !isEmpty(item)) {
           // Dạng gọn: "- key: v" / "- - v", các dòng sau thẳng hàng với phần sau "- ".
-          return pad + '- ' + writeBlock(item, indent + STEP).slice(indent + STEP);
+          return mark(c, pad + '- ' + writeBlock(item, indent + STEP, c).slice(indent + STEP));
         }
-        return pad + '-' + writeValue(item, indent + STEP);
+        return mark(c, pad + '-' + writeValue(item, indent + STEP, c));
       }).join('\n');
     }
     return node.entries.map((e) => {
       const key = writeKey(e[0]);
       // Key quá dài (hơn 1024 ký tự) phải viết dạng "? key".
-      if (key.length > 1024) return pad + '? ' + quote(e[0]) + '\n' + pad + ':' + writeValue(e[1], indent + STEP);
+      if (key.length > 1024) {
+        const c = child(e[0], 1);
+        return mark(c, pad + '? ' + quote(e[0]) + '\n' + pad + ':' + writeValue(e[1], indent + STEP, c));
+      }
+      const c = child(e[0], 0);
       // Mảng dưới key thụt thêm một bậc, cho dễ đọc.
-      return pad + key + ':' + writeValue(e[1], indent + STEP);
+      return mark(c, pad + key + ':' + writeValue(e[1], indent + STEP, c));
     }).join('\n');
   }
 
-  /** Cây đã parse (Parser.parseOrdered) → văn bản YAML, kết thúc bằng xuống dòng. */
-  function treeToYaml(tree) {
-    if (isCollection(tree)) return (isEmpty(tree) ? (Array.isArray(tree) ? '[]' : '{}') : writeBlock(tree, 0)) + '\n';
-    return writeScalar(tree, STEP) + '\n';
+  /**
+   * Cây đã parse (Parser.parseOrdered) → văn bản YAML, kết thúc bằng xuống dòng.
+   * @param {Map} [paths]  nếu có: điền đường dẫn → { start, end, path } (chỉ số dòng, 0-based) của từng giá trị
+   */
+  function treeToYaml(tree, paths) {
+    const at = paths ? { map: paths, path: [], line: 0 } : null;
+    const out = isCollection(tree) ? (isEmpty(tree) ? (Array.isArray(tree) ? '[]' : '{}') : writeBlock(tree, 0, at)) : writeScalar(tree, STEP);
+    if (paths) paths.set('[]', { start: 0, end: countLines(out) - 1, path: [] });
+    return out + '\n';
   }
 
   /**
    * @param {string} text  JSON (có thể bị escape, lồng, cắt cụt như tab Format nhận)
    * @param {{sortKeys?: boolean, expandStrings?: boolean, decodeEscapes?: boolean, repairTruncated?: boolean}} [options]
-   * @returns kết quả của JsonFormat.formatText, thêm `yaml` khi ok
+   * @returns kết quả của JsonFormat.formatText, thêm `yaml` và `paths` (đường dẫn → dòng, xem treeToYaml) khi ok
    */
   function toYaml(text, options) {
     const opts = Object.assign({}, options, { indent: 2, minify: false, ascii: false });
     const r = Format.formatText(text, opts);
     if (!r.ok) return r;
-    return Object.assign({}, r, { yaml: treeToYaml(Parser.parseOrdered(r.json)) });
+    const paths = new Map();
+    return Object.assign({}, r, { yaml: treeToYaml(Parser.parseOrdered(r.json), paths), paths: paths });
   }
 
   return { toYaml: toYaml, treeToYaml: treeToYaml };

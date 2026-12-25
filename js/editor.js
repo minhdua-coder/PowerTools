@@ -21,6 +21,7 @@
       <div class="editor">
         <div class="gutter" aria-hidden="true"></div>
         <div class="code">
+          <pre class="mk" aria-hidden="true"></pre>
           <pre class="hl" aria-hidden="true"></pre>
           <textarea class="input" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
         </div>
@@ -94,6 +95,7 @@
     const act = (name) => q('[data-act="' + name + '"]');
     const ta = q('.input');
     const hl = q('.hl');
+    const mk = q('.mk');
     const gutter = q('.gutter');
     const code = q('.code');
     const badge = q('.status');
@@ -103,6 +105,9 @@
     const needText = [act('copy'), act('download')];
     const needValid = [];
     let onChange = () => {};
+    let onCaret = null;
+    let onLine = null;
+    let mark = null; // { start, end } — phần đang tô của chế độ xem đồng bộ
 
     q('.panel-title').textContent = o.title;
     ta.setAttribute('aria-label', o.title);
@@ -140,6 +145,17 @@
       setText(text) { ta.value = text; refresh(); onChange(); },
       setTitle(text) { q('.panel-title').textContent = text; ta.setAttribute('aria-label', text); },
       onChange(fn) { onChange = fn; },
+      /** Gọi fn(vị trí con trỏ) khi bấm chuột hoặc di con trỏ bằng phím trong ô (dùng cho xem đồng bộ). */
+      onCaret(fn) { onCaret = fn; },
+      /** Ô kết quả có thu gọn: gọi fn(chỉ số dòng, 0-based) khi bấm vào nội dung một dòng. */
+      onLineClick(fn) { onLine = fn; },
+      /** Tô phần [start, end) của văn bản (chỉ số ký tự); null để bỏ tô. scroll: cuộn tới nếu đang khuất. */
+      markRange(start, end, scroll) {
+        mark = start === null || start === undefined ? null : { start, end };
+        paintMark(scroll);
+      },
+      /** Ô kết quả có thu gọn: tô các dòng start..end, mở các khối cha đang thu gọn; null để bỏ tô. */
+      markLines(start, end, scroll) { if (fold) fold.markLines(start, end, scroll); },
       showError(message) { errorBox.hidden = !message; errorBox.textContent = message || ''; },
       /** Thêm nút dưới ô soạn thảo; when: 'text' (có nội dung) hoặc 'valid' (JSON hợp lệ). */
       addAction(label, when, fn, title) {
@@ -157,6 +173,8 @@
     function syncScroll() {
       hl.scrollTop = ta.scrollTop;
       hl.scrollLeft = ta.scrollLeft;
+      mk.scrollTop = ta.scrollTop;
+      mk.scrollLeft = ta.scrollLeft;
       gutter.scrollTop = ta.scrollTop;
     }
 
@@ -189,9 +207,41 @@
       badge.classList.toggle('invalid', a.status === 'invalid');
       editor.showError(a.status === 'invalid' ? a.error.message + ' (cột ' + a.error.column + ')' : '');
 
+      paintMark(false);
       needText.forEach((b) => { b.disabled = !text.trim(); });
       needValid.forEach((b) => { b.disabled = a.status !== 'valid'; });
       q('.stats').textContent = text ? lines.length + ' dòng · ' + formatBytes(new Blob([text]).size) : '';
+      syncScroll();
+    }
+
+    /** Lớp tô nằm dưới chữ: cùng nội dung (chữ trong suốt), chỉ phần được chọn có nền. */
+    function paintMark(scroll) {
+      const text = ta.value;
+      if (!mark || node.classList.contains('is-fold') || mark.start >= text.length) {
+        mk.hidden = true;
+        mk.textContent = '';
+        return;
+      }
+      const s = Math.max(0, mark.start);
+      const e = Math.min(text.length, Math.max(s + 1, mark.end));
+      // Xuống dòng giống hệt ô nhập để phần tô nằm đúng chỗ chữ.
+      const cs = getComputedStyle(ta);
+      mk.style.whiteSpace = cs.whiteSpace;
+      mk.style.overflowWrap = cs.overflowWrap;
+      mk.style.wordBreak = cs.wordBreak;
+      mk.style.paddingRight = 'calc(var(--pad) + ' + Math.max(0, ta.offsetWidth - ta.clientWidth) + 'px)';
+      mk.hidden = false;
+      mk.innerHTML = esc(text.slice(0, s)) + '<mark class="sync-mark">' + esc(text.slice(s, e)) + '</mark>' + esc(text.slice(e)) + '\n';
+      syncScroll();
+      if (!scroll) return;
+      const m = mk.firstElementChild;
+      const top = m.offsetTop;
+      const bottom = top + m.offsetHeight;
+      if (top < ta.scrollTop + 8 || bottom > ta.scrollTop + ta.clientHeight - 8) {
+        ta.scrollTop = Math.max(0, top - Math.max(16, Math.min(ta.clientHeight / 3, ta.clientHeight - (bottom - top) - 16)));
+      }
+      const left = m.offsetLeft;
+      if (left < ta.scrollLeft || left > ta.scrollLeft + ta.clientWidth - 40) ta.scrollLeft = Math.max(0, left - 40);
       syncScroll();
     }
 
@@ -277,9 +327,17 @@
           '<span class="fold-count">' + Fold.label(r) + '</span></span>';
       }
 
+      let marked = null; // [start, end]
+
       rowsBox.addEventListener('click', (e) => {
         const t = e.target.closest('.tg, .fold-ph');
-        if (!t) return;
+        if (!t) {
+          const row = e.target.closest('.fr');
+          const sel = window.getSelection && window.getSelection();
+          // Kéo chọn chữ để copy thì không tính là bấm chọn khối.
+          if (row && onLine && (!sel || sel.isCollapsed || !rowsBox.contains(sel.anchorNode))) onLine(Number(row.dataset.i));
+          return;
+        }
         const r = byStart.get(Number(t.closest('.fr').dataset.i));
         if (!r) return;
         const close = !collapsed.has(r.id);
@@ -289,8 +347,41 @@
         apply();
       });
 
+      function paintMarked() {
+        rows.forEach((row, i) => {
+          const on = !!marked && i >= marked[0] && i <= marked[1];
+          row.classList.toggle('sync', on);
+          row.classList.toggle('sync-first', on && i === marked[0]);
+          row.classList.toggle('sync-last', on && i === marked[1]);
+        });
+      }
+
       return {
+        markLines(start, end, scroll) {
+          marked = start === null || start === undefined || !rows.length ? null : [start, Math.min(end, rows.length - 1)];
+          if (marked) {
+            // Mở các khối cha đang thu gọn che mất dòng đầu của khối được chọn.
+            let opened = false;
+            ranges.forEach((r) => {
+              if (r.start < marked[0] && r.end >= marked[0] && collapsed.has(r.id)) { collapsed.delete(r.id); opened = true; }
+            });
+            if (opened) apply();
+          }
+          paintMarked();
+          if (!marked || !scroll) return;
+          const row = rows[marked[0]];
+          const vr = view.getBoundingClientRect();
+          const rr = row.getBoundingClientRect();
+          const top = rr.top - vr.top + view.scrollTop;
+          let last = row;
+          for (let k = marked[1]; k > marked[0]; k--) if (!rows[k].hidden) { last = rows[k]; break; }
+          const bottom = last.getBoundingClientRect().bottom - vr.top + view.scrollTop;
+          if (top < view.scrollTop + 8 || bottom > view.scrollTop + view.clientHeight - 8) {
+            view.scrollTop = Math.max(0, top - Math.max(16, Math.min(view.clientHeight / 3, view.clientHeight - (bottom - top) - 16)));
+          }
+        },
         render(lines) {
+          marked = null;
           if (!lines) { rowsBox.innerHTML = ''; rows = []; ranges = []; byStart = new Map(); buttons.forEach((b) => { b.disabled = true; }); return; }
           const html = yaml ? YamlHighlight.highlight(lines) : lines.map(highlightLine);
           ranges = Fold.ranges(lines, yaml ? 'yaml' : 'json');
@@ -317,6 +408,7 @@
     }
 
     function refresh() {
+      mark = null;
       editor.analysis = o.plain || yaml || textMode ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
       paint();
     }
@@ -327,6 +419,10 @@
       else { refresh(); onChange(); }
     });
     ta.addEventListener('scroll', syncScroll);
+    const CARET_KEYS = /^(?:Arrow\w+|Home|End|PageUp|PageDown)$/;
+    const caret = () => { if (onCaret) onCaret(ta.selectionStart); };
+    ta.addEventListener('mouseup', () => setTimeout(caret));
+    ta.addEventListener('keyup', (e) => { if (CARET_KEYS.test(e.key)) caret(); });
 
     act('upload').addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', async () => {

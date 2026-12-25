@@ -19,13 +19,17 @@
       <label class="switch" title="JSON bị cắt mất phần cuối vẫn được mở để xem, phần thiếu không khôi phục được">
         <input type="checkbox" data-id="repairTruncated"><span class="track" aria-hidden="true"></span><span>Tự đóng JSON bị cắt cụt</span>
       </label>
+      <label class="switch" title="Bấm vào một khối bên YAML thì phần tương ứng bên JSON được tô, và ngược lại (bấm hoặc di con trỏ bằng phím mũi tên trong ô JSON)">
+        <input type="checkbox" data-id="sync"><span class="track" aria-hidden="true"></span><span>Xem đồng bộ</span>
+      </label>
       <label class="switch">
         <input type="checkbox" data-id="sortKeys"><span class="track" aria-hidden="true"></span><span>Sort Keys</span>
       </label>
     </section>
     <section class="editors" aria-label="Đầu vào và kết quả"></section>
     <p class="hint warn" data-id="warn" role="status" hidden></p>
-    <p class="hint muted note" data-id="info" role="status"></p>`;
+    <p class="hint muted note" data-id="info" role="status"></p>
+    <p class="hint muted note" data-id="syncNote" role="status" hidden></p>`;
 
   // Ví dụ giả: object lồng, mảng, chuỗi nhiều dòng, chữ Việt viết bằng \uXXXX và một JSON lồng trong chuỗi.
   const SAMPLE = '{\n  "applicant": {\n    "name": "Nguy\\u1EC5n V\\u0103n A",\n    "age": 34,\n    "active": true,\n' +
@@ -48,7 +52,52 @@
       return o;
     }
 
+    // Xem đồng bộ: đường dẫn (["documents", 0, "type"]) nối dòng bên YAML với vị trí ký tự bên JSON.
+    let yamlPaths = null; // Map đường dẫn → dòng YAML, từ lần chuyển gần nhất
+    let yamlLines = null; // dòng YAML → đường dẫn sâu nhất
+    let located; // vị trí bên JSON; undefined = chưa tính, null = không đọc được
+    const syncOn = () => id('sync').checked;
+
+    function jsonSide() {
+      if (located === undefined) located = JsonSync.locate(input.getText(), options());
+      id('syncNote').hidden = located !== null;
+      id('syncNote').textContent = located === null ? 'Không dò được vị trí bên JSON cho đầu vào này, nên chỉ tô được bên YAML.' : '';
+      return located;
+    }
+
+    function clearSync() {
+      input.markRange(null);
+      output.markLines(null);
+    }
+
+    /** Tô cùng một đường dẫn ở cả hai bên; from cho biết bên nào vừa được bấm (bên kia sẽ cuộn tới). */
+    function show(path, from) {
+      if (!path || !path.length || !yamlPaths) { clearSync(); return; }
+      const y = JsonSync.find(yamlPaths, path);
+      const loc = jsonSide();
+      const p = y ? y.path : path;
+      const j = loc && JsonSync.find(loc.byPath, p);
+      if (y && y.path.length) output.markLines(y.range.start, y.range.end, from === 'json');
+      else output.markLines(null);
+      if (j && j.path.length) input.markRange(j.range.start, j.range.end, from === 'yaml');
+      else input.markRange(null);
+    }
+
+    input.onCaret((offset) => {
+      if (!syncOn() || !yamlPaths) return;
+      const loc = jsonSide();
+      show(loc && JsonSync.pathAt(loc, offset), 'json');
+    });
+    output.onLineClick((line) => {
+      if (!syncOn() || !yamlLines) return;
+      show(yamlLines[line], 'yaml');
+    });
+
     function convert() {
+      located = undefined;
+      yamlPaths = null;
+      yamlLines = null;
+      id('syncNote').hidden = true;
       const text = input.getText();
       let info = [];
       let warn = [];
@@ -57,6 +106,10 @@
       else {
         const r = JsonYaml.toYaml(text, options());
         output.setText(r.ok ? r.yaml : '');
+        if (r.ok) {
+          yamlPaths = r.paths;
+          yamlLines = JsonSync.lineIndex(r.paths, r.yaml.split('\n').length);
+        }
         if (!r.ok) {
           input.showError(r.error.message + ' (cột ' + r.error.column + (r.layers ? ', tính sau khi gỡ ' + r.layers + ' lớp chuỗi' : '') + ')');
         } else ({ info, warn } = JsonFormat.notes(r));
@@ -65,6 +118,14 @@
       id('warn').textContent = warn.join(' ');
       id('warn').hidden = !warn.length;
     }
+
+    id('sync').checked = store.get(K + 'sync', true);
+    root.classList.toggle('sync-on', id('sync').checked);
+    id('sync').addEventListener('change', () => {
+      store.set(K + 'sync', id('sync').checked);
+      root.classList.toggle('sync-on', id('sync').checked);
+      if (!id('sync').checked) { clearSync(); id('syncNote').hidden = true; }
+    });
 
     Object.keys(DEFAULTS).forEach((name) => {
       id(name).checked = store.get(K + name, DEFAULTS[name]);
