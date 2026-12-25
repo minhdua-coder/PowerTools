@@ -38,13 +38,26 @@
     '  "result": "{\\u0022status\\u0022: \\u0022Needs Review\\u0022, \\u0022score\\u0022: 0.82}",\n  "reviewer": null\n}';
   const DEFAULTS = { expandStrings: true, decodeEscapes: true, repairTruncated: true, sortKeys: false };
 
+  /** Câu báo sau khi format trong ô: kèm cảnh báo nếu phải tự đóng JSON bị cắt hay bỏ mã \u dở. */
+  function formatNote(r) {
+    return ['Đã format JSON.'].concat(JsonFormat.notes(r).warn).join(' ');
+  }
+
   function mount(root) {
     root.append(fragment(HTML));
     const id = (name) => $('[data-id="' + name + '"]', root);
-    const input = PT.createEditor({ title: 'JSON', filename: 'input.json', plain: true,
+    const input = PT.createEditor({ title: 'JSON', filename: 'input.json', loose: true, format: formatInput,
       placeholder: 'Dán JSON cần xem dạng YAML, kể cả JSON bị escape như {\\u0022a\\u0022: \\u0022\\u00e0\\u0022}' });
     const output = PT.createEditor({ title: 'YAML', filename: 'data.yaml', lang: 'yaml', readOnly: true });
     $('.editors', root).append(input.node, output.node);
+
+    /** Nút Format trên ô JSON: làm đẹp ngay trong ô, gỡ escape như tab Format, thụt lề theo lựa chọn ở tab Format. */
+    function formatInput(text) {
+      const ind = store.get('json-format.indent', '2');
+      const r = JsonFormat.formatText(text, Object.assign(options(), { indent: ind === 'tab' ? '\t' : ind === '4' ? 4 : 2 }));
+      if (!r.ok) return { ok: false, message: r.error.message + ' (cột ' + r.error.column + ')' };
+      return { ok: true, text: r.json, note: formatNote(r) };
+    }
 
     function options() {
       const o = {};

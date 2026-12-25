@@ -88,6 +88,8 @@
    *   lang: 'yaml' — tô màu YAML, không kiểm tra JSON (mặc định là JSON)
    *   lang: 'text' — văn bản thường có số dòng, không tự xuống dòng, không tô màu, không kiểm tra JSON
    *   accept: thuộc tính accept của ô chọn file ('' = mọi file)
+   *   loose: tô màu JSON nhưng không kiểm tra JSON chặt (ô nhận cả JSON bị escape; tool tự báo lỗi qua showError)
+   *   format: (text) => {ok: true, text, note?} | {ok: false, message} — thêm nút Format trên đầu ô và phím Shift+Alt+F
    */
   PT.createEditor = function (o) {
     const node = fragment(TEMPLATE).firstElementChild;
@@ -116,7 +118,7 @@
     const textMode = o.lang === 'text';
     const limit = o.readOnly ? READONLY_LIMIT : PLAIN_LIMIT;
     if (o.plain) { ta.wrap = 'soft'; node.classList.add('is-plain'); badge.hidden = true; }
-    if (yaml || textMode) badge.hidden = true;
+    if (yaml || textMode || o.loose) badge.hidden = true;
     if (o.accept !== undefined) fileInput.accept = o.accept;
     if (o.readOnly) { ta.readOnly = true; act('upload').hidden = true; act('paste').hidden = true; }
     // Ô kết quả JSON/YAML: hiển thị từng dòng có nút ▸/▾ để thu gọn object/array.
@@ -138,6 +140,51 @@
       document.addEventListener('pt:wrap', (e) => { wrap = !!e.detail; applyWrap(); paint(); });
     }
 
+    let formatBtn = null;
+    if (o.format && !o.readOnly) {
+      formatBtn = el('button', 'btn sm primary', 'Format');
+      formatBtn.type = 'button';
+      formatBtn.dataset.act = 'format';
+      formatBtn.title = 'Làm đẹp JSON ngay trong ô này (Shift+Alt+F)';
+      formatBtn.addEventListener('click', () => runFormat());
+      actions.prepend(formatBtn);
+      needText.push(formatBtn);
+      ta.addEventListener('keydown', (e) => {
+        if (e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyF' || e.key === 'F' || e.key === 'f')) {
+          e.preventDefault();
+          runFormat();
+        }
+      });
+    }
+
+    /** Thay cả nội dung ô mà vẫn giữ được Ctrl+Z (trình duyệt nào không hỗ trợ thì thay thẳng). */
+    function replaceAll(text) {
+      ta.focus();
+      ta.select();
+      let done = false;
+      try { done = typeof document.execCommand === 'function' && document.execCommand('insertText', false, text); } catch (e) { done = false; }
+      if (!done || ta.value !== text) { ta.value = text; refresh(); onChange(); }
+      ta.setSelectionRange(0, 0);
+      ta.scrollTop = 0;
+      ta.scrollLeft = 0;
+      syncScroll();
+    }
+
+    function runFormat() {
+      const text = ta.value;
+      if (!text.trim()) return;
+      let r;
+      try { r = o.format(text); } catch (e) { r = { ok: false, message: e && e.message ? e.message : String(e) }; }
+      if (!r || !r.ok) {
+        editor.showError('Không format được: ' + (r && r.message ? r.message : 'JSON không hợp lệ'));
+        toast('JSON chưa hợp lệ nên chưa format được');
+        return;
+      }
+      if (r.text === text) { toast(r.note || 'JSON đã gọn sẵn'); return; }
+      replaceAll(r.text);
+      toast(r.note || 'Đã format JSON');
+    }
+
     const editor = {
       node,
       analysis: { status: 'empty' },
@@ -157,6 +204,8 @@
       /** Ô kết quả có thu gọn: tô các dòng start..end, mở các khối cha đang thu gọn; null để bỏ tô. */
       markLines(start, end, scroll) { if (fold) fold.markLines(start, end, scroll); },
       showError(message) { errorBox.hidden = !message; errorBox.textContent = message || ''; },
+      /** Ô có tuỳ chọn format: làm đẹp nội dung ngay trong ô (như bấm nút Format). */
+      format() { if (formatBtn) runFormat(); },
       /** Thêm nút dưới ô soạn thảo; when: 'text' (có nội dung) hoặc 'valid' (JSON hợp lệ). */
       addAction(label, when, fn, title) {
         const b = el('button', 'btn sm', label);
@@ -409,7 +458,7 @@
 
     function refresh() {
       mark = null;
-      editor.analysis = o.plain || yaml || textMode ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
+      editor.analysis = o.plain || yaml || textMode || o.loose ? { status: ta.value.trim() ? 'text' : 'empty' } : analyzeJson(ta.value);
       paint();
     }
 

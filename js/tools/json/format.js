@@ -45,10 +45,15 @@
     '"model":"demo-model","usage":{"inputTokens":1200,"outputTokens":350}}';
   const DEFAULTS = { expandStrings: true, decodeEscapes: true, repairTruncated: true, sortKeys: false };
 
+  /** Câu báo sau khi format trong ô: kèm cảnh báo nếu phải tự đóng JSON bị cắt hay bỏ mã \u dở. */
+  function formatNote(r) {
+    return ['Đã format JSON.'].concat(JsonFormat.notes(r).warn).join(' ');
+  }
+
   function mount(root) {
     root.append(fragment(HTML));
     const id = (name) => $('[data-id="' + name + '"]', root);
-    const input = PT.createEditor({ title: 'Input', filename: 'input.json', plain: true,
+    const input = PT.createEditor({ title: 'Input', filename: 'input.json', loose: true, format: formatInput,
       placeholder: 'Dán JSON cần format, kể cả JSON bị escape như {\\u0022a\\u0022: \\u0022\\u00e0\\u0022}' });
     const output = PT.createEditor({ title: 'Formatted', filename: 'formatted.json', readOnly: true });
     $('.editors', root).append(input.node, output.node);
@@ -58,6 +63,15 @@
     [['→ Original', 'original'], ['→ Modified', 'modified']].forEach(([label, side]) =>
       output.addAction(label, 'valid', () => PT.open('json/compare').receive(side, output.getText()), 'Đưa sang JSON Compare'));
     output.addAction('→ YAML', 'valid', () => PT.open('json/yaml').receive(output.getText()), 'Xem kết quả dạng YAML');
+
+    /** Nút Format trên ô Input: làm đẹp ngay trong ô theo đúng tuỳ chọn của tab (Minify thì vẫn dùng 2 spaces). */
+    function formatInput(text) {
+      const o = options();
+      if (o.minify) { delete o.minify; o.indent = 2; }
+      const r = JsonFormat.formatText(text, o);
+      if (!r.ok) return { ok: false, message: r.error.message + ' (cột ' + r.error.column + ')' };
+      return { ok: true, text: r.json, note: formatNote(r) };
+    }
 
     function options() {
       const o = { ascii: unicode === 'ascii' };
