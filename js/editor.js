@@ -3,7 +3,8 @@
  */
 (function () {
   'use strict';
-  const { $, el, fragment, debounce, toast, copyText } = PT;
+  const { $, el, fragment, debounce, toast, copyText, store } = PT;
+  const WRAP_KEY = 'editor.wrap';
   const Parser = window.JsonParser;
 
   const TEMPLATE = `
@@ -98,6 +99,7 @@
     const badge = q('.status');
     const errorBox = q('.error');
     const fileInput = q('input[type="file"]');
+    const actions = q('.panel-actions');
     const needText = [act('copy'), act('download')];
     const needValid = [];
     let onChange = () => {};
@@ -112,6 +114,24 @@
     if (yaml || textMode) badge.hidden = true;
     if (o.accept !== undefined) fileInput.accept = o.accept;
     if (o.readOnly) { ta.readOnly = true; act('upload').hidden = true; act('paste').hidden = true; }
+    // Ô kết quả JSON/YAML: hiển thị từng dòng có nút ▸/▾ để thu gọn object/array.
+    const foldable = !!o.readOnly && !o.plain && !textMode;
+    // Ô JSON/YAML có số dòng: cho chọn tự xuống dòng (ô văn bản thường vốn đã tự xuống dòng).
+    const canWrap = !o.plain && !textMode;
+    let wrap = canWrap && store.get(WRAP_KEY, false) === true;
+    const fold = foldable ? createFold() : null;
+    let wrapBtn = null;
+    if (canWrap) {
+      wrapBtn = el('button', 'btn sm', 'Wrap');
+      wrapBtn.type = 'button';
+      wrapBtn.title = 'Tự xuống dòng khi dòng dài hơn ô (áp dụng cho mọi ô JSON/YAML)';
+      wrapBtn.addEventListener('click', () => {
+        store.set(WRAP_KEY, !wrap);
+        document.dispatchEvent(new CustomEvent('pt:wrap', { detail: !wrap }));
+      });
+      actions.prepend(wrapBtn);
+      document.addEventListener('pt:wrap', (e) => { wrap = !!e.detail; applyWrap(); paint(); });
+    }
 
     const editor = {
       node,
@@ -146,15 +166,23 @@
       const lines = text.split('\n');
       const errLine = a.status === 'invalid' ? a.error.line : 0;
       const plain = !!o.plain || textMode || text.length > limit;
+      const folding = !!fold && !plain && text.length > 0;
 
       code.classList.toggle('plain', plain);
-      if (plain) hl.innerHTML = '';
+      node.classList.toggle('is-fold', folding);
+      node.classList.toggle('no-gutter', wrap && plain && !o.plain && !textMode);
+      if (fold) fold.render(folding ? lines : null);
+      if (plain || folding) hl.innerHTML = '';
       else if (yaml) hl.innerHTML = YamlHighlight.highlight(lines).map((h) => '<div class="l">' + h + '</div>').join('');
       else {
         hl.innerHTML = lines.map((l, i) =>
           '<div class="l' + (i + 1 === errLine ? ' err' : '') + '">' + highlightLine(l) + '</div>').join('');
       }
-      gutter.innerHTML = lines.map((_, i) => (i + 1 === errLine ? '<span class="err-n">' + (i + 1) + '</span>' : i + 1)).join('\n');
+      if (folding) gutter.innerHTML = '';
+      else if (wrap && !plain) {
+        gutter.innerHTML = lines.map((_, i) => '<div class="gl' + (i + 1 === errLine ? ' err-n' : '') + '">' + (i + 1) + '</div>').join('');
+        measureGutter();
+      } else gutter.innerHTML = lines.map((_, i) => (i + 1 === errLine ? '<span class="err-n">' + (i + 1) + '</span>' : i + 1)).join('\n');
 
       badge.textContent = a.status.toUpperCase();
       badge.classList.toggle('valid', a.status === 'valid');
@@ -165,6 +193,127 @@
       needValid.forEach((b) => { b.disabled = a.status !== 'valid'; });
       q('.stats').textContent = text ? lines.length + ' dòng · ' + formatBytes(new Blob([text]).size) : '';
       syncScroll();
+    }
+
+    /** Tự xuống dòng: mỗi dòng gốc giữ một số dòng, cao bằng phần đã xuống dòng của nó. */
+    function measureGutter() {
+      if (!wrap || code.classList.contains('plain') || node.classList.contains('is-fold')) return;
+      hl.style.paddingRight = 'calc(var(--pad) + ' + Math.max(0, ta.offsetWidth - ta.clientWidth) + 'px)';
+      const heights = Array.from(hl.children, (d) => d.offsetHeight);
+      Array.from(gutter.children).forEach((g, i) => { g.style.height = (heights[i] || 0) + 'px'; });
+      syncScroll();
+    }
+
+    function applyWrap() {
+      node.classList.toggle('is-wrap', wrap);
+      ta.wrap = wrap || o.plain ? 'soft' : 'off';
+      if (!wrap) hl.style.paddingRight = '';
+      if (wrapBtn) wrapBtn.setAttribute('aria-pressed', String(wrap));
+    }
+
+    if (canWrap && typeof ResizeObserver === 'function') {
+      let frame = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => { measureGutter(); if (fold) fold.measure(); });
+      }).observe(code);
+    }
+
+    /** Khung xem có thu gọn/mở rộng cho ô kết quả. Nội dung đầy đủ vẫn nằm trong textarea (Copy, Download lấy từ đó). */
+    function createFold() {
+      const view = el('div', 'fold-view');
+      view.tabIndex = 0;
+      view.setAttribute('role', 'region');
+      view.setAttribute('aria-label', o.title);
+      const rowsBox = el('div', 'fold-rows');
+      view.append(rowsBox);
+      code.append(view);
+
+      const tools = el('span', 'fold-tools');
+      const mk = (label, title, fn) => {
+        const b = el('button', 'btn sm', label);
+        b.type = 'button';
+        b.title = title;
+        b.addEventListener('click', fn);
+        tools.append(b);
+        return b;
+      };
+      let ranges = [];
+      let byStart = new Map();
+      let rows = [];
+      let collapsed = new Set();
+      const buttons = [
+        mk('Collapse all', 'Thu gọn mọi object/array', () => { collapsed = new Set(ranges.map((r) => r.id)); apply(); }),
+        mk('Expand all', 'Mở hết', () => { collapsed.clear(); apply(); })
+      ];
+      const levels = el('span', 'fold-levels');
+      levels.title = 'Mở tới cấp: 1 = chỉ thấy key cấp trên cùng';
+      levels.append(el('span', 'muted', 'Level'));
+      [1, 2, 3].forEach((n) => {
+        const b = el('button', 'btn sm', String(n));
+        b.type = 'button';
+        b.title = 'Mở tới cấp ' + n + ', thu gọn các cấp sâu hơn';
+        b.addEventListener('click', () => { collapsed = new Set(ranges.filter((r) => r.depth >= n).map((r) => r.id)); apply(); });
+        levels.append(b);
+        buttons.push(b);
+      });
+      tools.append(levels);
+      actions.prepend(tools);
+
+      function apply() {
+        let hideUntil = -1;
+        for (let i = 0; i < rows.length; i++) {
+          rows[i].hidden = i <= hideUntil;
+          const r = byStart.get(i);
+          const folded = !!r && collapsed.has(r.id);
+          rows[i].classList.toggle('folded', folded);
+          if (folded && i > hideUntil) hideUntil = r.end;
+        }
+      }
+
+      function summary(r) {
+        const ph = '<span class="fold-ph" title="Bấm để mở">…</span>';
+        return '<span class="fold-sum">' + (r.closer !== undefined ? ph + esc(r.closer) : ' ' + ph) +
+          '<span class="fold-count">' + Fold.label(r) + '</span></span>';
+      }
+
+      rowsBox.addEventListener('click', (e) => {
+        const t = e.target.closest('.tg, .fold-ph');
+        if (!t) return;
+        const r = byStart.get(Number(t.closest('.fr').dataset.i));
+        if (!r) return;
+        const close = !collapsed.has(r.id);
+        // Alt+bấm: áp dụng cho cả các khối con bên trong.
+        const targets = e.altKey ? ranges.filter((x) => x.start >= r.start && x.end <= r.end) : [r];
+        targets.forEach((x) => (close ? collapsed.add(x.id) : collapsed.delete(x.id)));
+        apply();
+      });
+
+      return {
+        render(lines) {
+          if (!lines) { rowsBox.innerHTML = ''; rows = []; ranges = []; byStart = new Map(); buttons.forEach((b) => { b.disabled = true; }); return; }
+          const html = yaml ? YamlHighlight.highlight(lines) : lines.map(highlightLine);
+          ranges = Fold.ranges(lines, yaml ? 'yaml' : 'json');
+          byStart = new Map(ranges.map((r) => [r.start, r]));
+          collapsed = new Set(ranges.filter((r) => collapsed.has(r.id)).map((r) => r.id));
+          rowsBox.style.setProperty('--nw', String(lines.length).length + 'ch');
+          rowsBox.innerHTML = html.map((h, i) => {
+            const r = byStart.get(i);
+            return '<div class="fr" data-i="' + i + '"><span class="fg"><span class="fn">' + (i + 1) + '</span><span class="tg' +
+              (r ? '" title="Thu gọn / mở (Alt+bấm: cả các khối con)"' : ' none"') + '></span></span><span class="fc">' + h +
+              (r ? summary(r) : '') + '</span></div>';
+          }).join('');
+          rows = Array.from(rowsBox.children);
+          buttons.forEach((b) => { b.disabled = !ranges.length; });
+          apply();
+          this.measure();
+        },
+        /** Nền cột số dòng kéo dài hết khung, kể cả khi nội dung ngắn hơn khung. */
+        measure() {
+          const g = rows.length ? rows[0].firstElementChild.offsetWidth : 0;
+          view.style.setProperty('--gw', g + 'px');
+        }
+      };
     }
 
     function refresh() {
@@ -207,6 +356,7 @@
     });
     act('copy').addEventListener('click', () => copyText(ta.value));
 
+    applyWrap();
     refresh();
     return editor;
   };
