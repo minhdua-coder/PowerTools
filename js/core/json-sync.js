@@ -231,15 +231,18 @@
    * Đường dẫn (["documents", 0, "type"]) → chữ để copy.
    * style 'dot' (mặc định): documents[0].type; key có ký tự lạ ghi ["a b"].
    * style 'jsonpath': $.documents[0].type; key lạ ghi ['a b'].
+   * style 'jq': .documents[0].type; key lạ ghi ["a b"].
    * style 'pointer': /documents/0/type (JSON Pointer, ~ → ~0, / → ~1).
    */
   function formatPath(path, style) {
     if (style === 'pointer') return path.map((k) => '/' + String(k).replace(/~/g, '~0').replace(/\//g, '~1')).join('');
     const jp = style === 'jsonpath';
+    const jq = style === 'jq';
     let out = jp ? '$' : '';
     path.forEach((k) => {
-      if (typeof k === 'number') out += '[' + k + ']';
-      else if (IDENT_RE.test(k)) out += (out ? '.' : '') + k;
+      if (typeof k === 'number') out += (jq && !out ? '.' : '') + '[' + k + ']';
+      else if (IDENT_RE.test(k)) out += (out || jq ? '.' : '') + k;
+      else if (jq) out += (out ? '' : '.') + '[' + JSON.stringify(k) + ']';
       else out += jp ? "['" + k.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "']" : '[' + JSON.stringify(k) + ']';
     });
     return out;

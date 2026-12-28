@@ -103,7 +103,7 @@
     pathLabel.title = 'Đường dẫn của dòng đang chọn';
     const styleSel = el('select', 'select sm path-style');
     styleSel.title = 'Kiểu đường dẫn khi copy';
-    [['dot', 'a.b[0]'], ['jsonpath', '$.a.b[0]'], ['pointer', '/a/b/0']].forEach(([v, t]) => {
+    [['dot', 'a.b[0]'], ['jq', '.a.b[0]'], ['jsonpath', '$.a.b[0]'], ['pointer', '/a/b/0']].forEach(([v, t]) => {
       const op = el('option', '', t);
       op.value = v;
       styleSel.append(op);
@@ -112,11 +112,25 @@
     const copyPathBtn = output.addAction('Copy path', 'text', copyPath, 'Copy đường dẫn của dòng đang chọn (bấm một dòng bên YAML trước)');
     foot.append(styleSel, pathLabel);
     const pathText = () => (picked ? JsonSync.formatPath(picked, styleSel.value) : '');
+    // Nút copy nằm ngay trên dòng đang chọn (dòng đầu của khối), hiện đủ đường dẫn từ gốc.
+    const chip = el('button', 'path-chip');
+    chip.type = 'button';
+    chip.title = 'Copy đường dẫn đầy đủ từ gốc (Ctrl+C khi không bôi đen chữ, hoặc Alt+C)';
+    chip.addEventListener('mousedown', (e) => e.stopPropagation());
+    chip.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); copyPath(); });
 
     function pick(path) {
       picked = path && path.length ? path : null;
-      pathLabel.textContent = pathText();
+      const text = pathText();
+      pathLabel.textContent = text;
       copyPathBtn.classList.toggle('primary', !!picked);
+      chip.remove();
+      const y = picked && yamlPaths && JsonSync.find(yamlPaths, picked);
+      const row = y && $('.fold-rows .fr[data-i="' + y.range.start + '"] .fc', output.node);
+      if (row) {
+        chip.textContent = '⧉ ' + text;
+        row.append(chip);
+      }
     }
     function copyPath() {
       if (!picked) { toast('Bấm vào một dòng bên YAML trước rồi copy path'); return; }
@@ -124,9 +138,17 @@
     }
     styleSel.addEventListener('change', () => { store.set(K + 'pathStyle', styleSel.value); pick(picked); });
     pathLabel.addEventListener('click', () => { if (picked) copyPath(); });
-    // Phím tắt khi đang ở ô YAML: Alt+C.
+    // Phím tắt khi đang ở ô YAML: Alt+C; Ctrl+C (Cmd+C) cũng copy path nếu không bôi đen chữ nào.
+    const isC = (e) => e.code === 'KeyC' || e.key === 'c' || e.key === 'C';
     output.node.addEventListener('keydown', (e) => {
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyC' || e.key === 'c')) { e.preventDefault(); copyPath(); }
+      if (!isC(e) || e.shiftKey) return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); copyPath(); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && picked) {
+        const sel = window.getSelection && window.getSelection();
+        const t = e.target;
+        const textSelected = t && t.tagName === 'TEXTAREA' ? t.selectionStart !== t.selectionEnd : !!sel && !sel.isCollapsed && output.node.contains(sel.anchorNode);
+        if (!textSelected) { e.preventDefault(); copyPath(); }
+      }
     });
 
     input.onCaret((offset) => {

@@ -86,13 +86,20 @@ window.PT = (function () {
   async function copyText(text, message) {
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      // Không có navigator.clipboard (trang http, WebView) hoặc bị chặn quyền: copy kiểu cũ, rồi trả focus về chỗ cũ.
+      const prev = document.activeElement;
       const ta = el('textarea');
       ta.value = text;
-      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+      ta.readOnly = true;
+      ta.setAttribute('aria-hidden', 'true');
+      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0;width:1px;height:1px;';
       document.body.appendChild(ta);
+      try { ta.focus({ preventScroll: true }); } catch (e3) { ta.focus(); }
       ta.select();
+      ta.setSelectionRange(0, text.length);
       try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
       ta.remove();
+      if (prev && typeof prev.focus === 'function') { try { prev.focus({ preventScroll: true }); } catch (e4) { /* bỏ qua */ } }
     }
     toast(ok ? message || 'Đã copy' : 'Không copy được');
   }

@@ -92,4 +92,7 @@ test('formatPath: ba kiểu đường dẫn để copy', () => {
   assert.equal(Sync.formatPath(odd, 'jsonpath'), "$[0]['a b']['it\\'s']['x/y~z']");
   assert.equal(Sync.formatPath(odd, 'pointer'), '/0/a b/it\'s/x~1y~0z');
   assert.equal(Sync.formatPath(['$ref', '_k1']), '$ref._k1');
+  assert.equal(Sync.formatPath(p, 'jq'), '.documents[0].type');
+  assert.equal(Sync.formatPath(odd, 'jq'), '.[0]["a b"]["it\'s"]["x/y~z"]');
+  assert.equal(Sync.formatPath(['a', 'b-c', 'd'], 'jq'), '.a["b-c"].d');
 });
