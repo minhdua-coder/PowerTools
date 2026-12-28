@@ -274,3 +274,11 @@ body.full .wrap { max-width: none; }
 .fr.sync-last .fc { border-bottom-right-radius: 4px; }
 .is-fold .fc { flex: 1; }
 .sync-on .fold-view .fc { cursor: pointer; }
+
+/* ---------- copy path của dòng đang chọn (tab YAML) ---------- */
+.pick-lines .fold-view .fc { cursor: pointer; }
+.path-label {
+  font-size: .8rem; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: pointer; direction: ltr;
+}
+.path-label:empty { display: none; }

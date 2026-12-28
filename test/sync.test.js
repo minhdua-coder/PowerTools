@@ -81,3 +81,15 @@ test('mọi đường dẫn bên YAML đều tìm được bên JSON (mẫu củ
   for (const [k] of r.paths) assert.ok(loc.byPath.has(k), k);
   assert.equal(slice(sample, loc, ['result', 'score']), '\\u0022score\\u0022: 0.82');
 });
+
+test('formatPath: ba kiểu đường dẫn để copy', () => {
+  const p = ['documents', 0, 'type'];
+  assert.equal(Sync.formatPath(p), 'documents[0].type');
+  assert.equal(Sync.formatPath(p, 'jsonpath'), '$.documents[0].type');
+  assert.equal(Sync.formatPath(p, 'pointer'), '/documents/0/type');
+  const odd = [0, 'a b', "it's", 'x/y~z'];
+  assert.equal(Sync.formatPath(odd), '[0]["a b"]["it\'s"]["x/y~z"]');
+  assert.equal(Sync.formatPath(odd, 'jsonpath'), "$[0]['a b']['it\\'s']['x/y~z']");
+  assert.equal(Sync.formatPath(odd, 'pointer'), '/0/a b/it\'s/x~1y~0z');
+  assert.equal(Sync.formatPath(['$ref', '_k1']), '$ref._k1');
+});

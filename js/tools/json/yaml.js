@@ -1,7 +1,7 @@
 /* JSON → YAML — xem JSON dài dưới dạng YAML cho dễ đọc. Nhận cùng loại đầu vào với tab Format (escape, \uXXXX, JSON lồng, bị cắt cụt). */
 (function () {
   'use strict';
-  const { $, fragment, store } = PT;
+  const { $, el, fragment, store, toast, copyText } = PT;
   const K = 'json-yaml.';
 
   const HTML = `
@@ -96,18 +96,60 @@
       else input.markRange(null);
     }
 
+    // Copy path: dòng đang chọn bên YAML (hoặc chỗ con trỏ bên JSON khi bật xem đồng bộ) → đường dẫn kiểu documents[0].type.
+    let picked = null; // đường dẫn đang chọn, null = chưa chọn
+    const foot = $('.extra', output.node);
+    const pathLabel = el('code', 'path-label muted', '');
+    pathLabel.title = 'Đường dẫn của dòng đang chọn';
+    const styleSel = el('select', 'select sm path-style');
+    styleSel.title = 'Kiểu đường dẫn khi copy';
+    [['dot', 'a.b[0]'], ['jsonpath', '$.a.b[0]'], ['pointer', '/a/b/0']].forEach(([v, t]) => {
+      const op = el('option', '', t);
+      op.value = v;
+      styleSel.append(op);
+    });
+    styleSel.value = store.get(K + 'pathStyle', 'dot');
+    const copyPathBtn = output.addAction('Copy path', 'text', copyPath, 'Copy đường dẫn của dòng đang chọn (bấm một dòng bên YAML trước)');
+    foot.append(styleSel, pathLabel);
+    const pathText = () => (picked ? JsonSync.formatPath(picked, styleSel.value) : '');
+
+    function pick(path) {
+      picked = path && path.length ? path : null;
+      pathLabel.textContent = pathText();
+      copyPathBtn.classList.toggle('primary', !!picked);
+    }
+    function copyPath() {
+      if (!picked) { toast('Bấm vào một dòng bên YAML trước rồi copy path'); return; }
+      copyText(pathText(), 'Đã copy path: ' + pathText());
+    }
+    styleSel.addEventListener('change', () => { store.set(K + 'pathStyle', styleSel.value); pick(picked); });
+    pathLabel.addEventListener('click', () => { if (picked) copyPath(); });
+    // Phím tắt khi đang ở ô YAML: Alt+C.
+    output.node.addEventListener('keydown', (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyC' || e.key === 'c')) { e.preventDefault(); copyPath(); }
+    });
+
     input.onCaret((offset) => {
       if (!syncOn() || !yamlPaths) return;
       const loc = jsonSide();
-      show(loc && JsonSync.pathAt(loc, offset), 'json');
+      const p = loc && JsonSync.pathAt(loc, offset);
+      pick(p);
+      show(p, 'json');
     });
     output.onLineClick((line) => {
-      if (!syncOn() || !yamlLines) return;
-      show(yamlLines[line], 'yaml');
+      if (!yamlLines) return;
+      const p = yamlLines[line];
+      pick(p);
+      if (syncOn()) { show(p, 'yaml'); return; }
+      // Tắt xem đồng bộ: vẫn tô khối đang chọn bên YAML để biết path thuộc dòng nào.
+      const y = p && p.length && JsonSync.find(yamlPaths, p);
+      if (y && y.path.length) output.markLines(y.range.start, y.range.end, false);
+      else output.markLines(null);
     });
 
     function convert() {
       located = undefined;
+      pick(null);
       yamlPaths = null;
       yamlLines = null;
       id('syncNote').hidden = true;
@@ -134,10 +176,11 @@
 
     id('sync').checked = store.get(K + 'sync', true);
     root.classList.toggle('sync-on', id('sync').checked);
+    root.classList.add('pick-lines');
     id('sync').addEventListener('change', () => {
       store.set(K + 'sync', id('sync').checked);
       root.classList.toggle('sync-on', id('sync').checked);
-      if (!id('sync').checked) { clearSync(); id('syncNote').hidden = true; }
+      if (!id('sync').checked) { clearSync(); pick(null); id('syncNote').hidden = true; }
     });
 
     Object.keys(DEFAULTS).forEach((name) => {
