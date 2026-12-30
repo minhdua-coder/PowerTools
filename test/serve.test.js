@@ -5,7 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createService, createLogger } = require('../serve');
+const { createService, createLogger, inspectFiles } = require('../serve');
 const { chat } = require('../js/core/foundry');
 
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
@@ -34,7 +34,7 @@ test('service local', async (t) => {
     res.on('close', () => onClose && onClose());
     reply(res);
   });
-  const config = { endpoint: 'http://127.0.0.1:' + await listen(azure), apiKey: 'SECRET', model: 'dep', allowedOrigins: [PAGE] };
+  const config = { endpoint: 'http://127.0.0.1:' + await listen(azure), apiKey: 'SECRET', model: 'dep', allowedOrigins: [PAGE], maxBody: 1024 * 1024 };
   const service = createService(config);
   const port = await listen(service);
   t.after(() => { for (const s of [azure, service]) { s.closeAllConnections(); s.close(); } });
@@ -143,10 +143,15 @@ test('service ghi log gửi và nhận', async (t) => {
     assert.deepEqual(sent.messages, msgs);
     assert.equal(sent.messageCount, 2);
     assert.equal(sent.chars, 'Bạn là trợ lý'.length + 'Chào bạn'.length);
+    assert.equal(sent.bytes, Buffer.byteLength(JSON.stringify({ messages: msgs })));
+    assert.match(sent.size, / B$/);
+    assert.equal(sent.fileCount, 0);
     assert.equal(sent.origin, PAGE);
     assert.equal(sent.model, 'dep');
     assert.equal(got.status, 200);
     assert.equal(got.content, 'Xin chào');
+    assert.equal(got.bytes, Buffer.byteLength(r.text));
+    assert.equal(got.size, got.bytes + ' B');
     assert.equal(got.finishReason, 'stop');
     assert.deepEqual(got.usage, { prompt: 12, completion: 3, total: 15, cached: 4, reasoning: 0 });
     assert.equal(got.upstreamRequestId, 'req-1');
@@ -197,4 +202,56 @@ test('service ghi log gửi và nhận', async (t) => {
     assert.equal(entries[7].content, undefined);
     assert.equal(entries[7].chars, 'bí mật'.length);
   });
+});
+
+test('file gửi kèm: đếm dung lượng, không ghi base64 vào log', async (t) => {
+  const png = Buffer.alloc(3000, 7).toString('base64');
+  const pdf = Buffer.alloc(150000, 1).toString('base64');
+  const messages = [{ role: 'user', content: [
+    { type: 'text', text: 'Xem giúp' },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + png } },
+    { type: 'image_url', image_url: { url: 'https://example.com/a.png' } },
+    { type: 'file', file: { filename: 'hd.pdf', file_data: 'data:application/pdf;base64,' + pdf } },
+    { type: 'input_audio', input_audio: { data: Buffer.alloc(2000, 3).toString('base64'), format: 'wav' } }
+  ] }];
+  const { files, logged } = inspectFiles(messages, false);
+  assert.deepEqual(files.map((f) => [f.kind, f.mime, f.name, f.bytes]), [
+    ['image', 'image/png', null, 3000], ['file', 'application/pdf', 'hd.pdf', 150000], ['audio', 'audio/wav', null, 2000]
+  ]);
+  assert.equal(files[1].size, '146.5 KB');
+  const text = JSON.stringify(logged);
+  assert.ok(!text.includes(png) && !text.includes(pdf));
+  assert.match(text, /\[file application\/pdf hd\.pdf, 146\.5 KB — dữ liệu không ghi vào log\]/);
+  assert.match(text, /https:\/\/example\.com\/a\.png/);
+  assert.equal(JSON.stringify(messages).includes(pdf), true); // bản gửi Azure không bị đổi
+  assert.equal(JSON.stringify(inspectFiles(messages, true).logged).includes(pdf), true);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-log-'));
+  let got;
+  const azure = http.createServer(async (req, res) => {
+    let b = '';
+    for await (const c of req) b += c;
+    got = JSON.parse(b);
+    res.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n');
+  });
+  const printed = [];
+  const service = createService({ endpoint: 'http://127.0.0.1:' + await listen(azure), apiKey: 'K', model: 'dep', allowedOrigins: [PAGE] },
+    createLogger({ dir, print: (s) => printed.push(s) }));
+  const port = await listen(service);
+  t.after(() => { for (const s of [azure, service]) { s.closeAllConnections(); s.close(); } fs.rmSync(dir, { recursive: true, force: true }); });
+  const body = JSON.stringify({ messages });
+  const r = await call(port, { headers: { 'content-type': 'application/json', origin: PAGE }, body });
+  assert.equal(r.status, 200);
+  assert.deepEqual(got.messages, messages); // file tới Azure đầy đủ
+  let entries = [];
+  for (let i = 0; i < 50 && entries.length < 2; i++) {
+    await new Promise((ok) => setTimeout(ok, 20));
+    const f = fs.readdirSync(dir)[0];
+    if (f) entries = fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  }
+  assert.equal(entries[0].bytes, Buffer.byteLength(body));
+  assert.equal(entries[0].fileCount, 3);
+  assert.equal(entries[0].fileBytes, 155000);
+  assert.ok(!fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf8').includes(pdf));
+  assert.ok(printed.some((l) => /→ #0001 gửi 1 messages, \d+\.\d KB \(3 file: 2\.9 KB, 146\.5 KB, 2\.0 KB\)/.test(l)));
 });

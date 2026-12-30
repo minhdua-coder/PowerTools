@@ -14,8 +14,11 @@ Không chia sẻ thư mục này cho người khác sau khi đã điền key.
 LOG
 Mỗi lần gửi và nhận, cửa sổ service hiện một dòng ngắn (số messages, số token, thời gian).
 Bản đầy đủ nằm trong thư mục logs, mỗi ngày một file YYYY-MM-DD.jsonl, mỗi dòng một JSON:
-  - type "request": messages gửi đi (nội dung), số messages, số ký tự, model, trang gọi.
+  - type "request": messages gửi đi (nội dung), số messages, dung lượng (bytes, size),
+    số ký tự, model, trang gọi, file gửi kèm (files: loại, tên, dung lượng từng file).
   - type "response": cùng id với request, trạng thái HTTP, thời gian, câu trả lời,
-    lý do kết thúc, token (prompt = gửi, completion = nhận, total, cached, reasoning).
+    lý do kết thúc, dung lượng nhận về, token (prompt = gửi, completion = nhận, total, cached, reasoning).
+File/ảnh gửi kèm chỉ ghi tên, loại, dung lượng, không ghi dữ liệu (LOG_FILES=on để ghi cả dữ liệu).
+Mỗi yêu cầu tối đa 50 MB; gửi file lớn hơn thì thêm MAX_BODY_MB=100 (ví dụ) vào config.env.
 Log không chứa API key, nhưng có nội dung bạn gửi: đừng chia sẻ thư mục logs, xóa khi không cần.
 Tắt: thêm LOG=off vào config.env. Chỉ ghi số liệu, bỏ nội dung: LOG_CONTENT=off.

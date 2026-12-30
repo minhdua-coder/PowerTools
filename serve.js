@@ -14,7 +14,7 @@ const { pipeline } = require('node:stream/promises');
 const { resolveUrl, createSseReader } = require('./js/core/foundry');
 
 const ROOT = __dirname;
-const MAX_BODY = 1024 * 1024;
+const MAX_BODY_MB = 50; // mặc định; đổi bằng MAX_BODY_MB trong config.env (có thể gửi kèm ảnh/file base64)
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -30,7 +30,7 @@ const MAX_LOG_BODY = 256 * 1024; // phần thân lỗi (không phải SSE) giữ
  * Log mỗi lần gửi tới Azure và mỗi lần nhận về: một dòng ngắn trên cửa sổ service,
  * và một dòng JSON đầy đủ trong <dir>/YYYY-MM-DD.jsonl (nội dung messages, câu trả lời, token).
  * Không bao giờ ghi API key hay header.
- * opts: { dir: string|null (null = không ghi file), content: bool, print: fn|null }
+ * opts: { dir: string|null (null = không ghi file), content: bool, files: bool (ghi cả dữ liệu base64 của file), print: fn|null }
  */
 function createLogger(opts) {
   const o = opts || {};
@@ -47,6 +47,7 @@ function createLogger(opts) {
   }
   return {
     content: o.content !== false,
+    files: o.files === true,
     nextId: () => String(++seq).padStart(4, '0'),
     write,
     print: (text) => { if (o.print) o.print(new Date().toLocaleTimeString('vi-VN', { hour12: false }) + ' ' + text); }
@@ -59,8 +60,61 @@ const preview = (text, n) => {
   return t.length > n ? t.slice(0, n) + '…' : t;
 };
 const textOf = (content) => typeof content === 'string' ? content
-  : Array.isArray(content) ? content.map((p) => (p && (p.text || (p.type && '[' + p.type + ']'))) || '').join('') : JSON.stringify(content);
+  : Array.isArray(content) ? content.map((p) => (p && (p.text || (p.type && '[' + p.type + ']'))) || '').join(' ') : JSON.stringify(content);
+// chỉ chữ (bỏ file/ảnh) để đếm ký tự
+const charsOf = (content) => Array.isArray(content) ? content.reduce((n, p) => n + ((p && typeof p.text === 'string') ? p.text.length : 0), 0) : textOf(content).length;
 const fmt = (n) => Number(n).toLocaleString('en-US');
+/** số byte → "980 B", "12.3 KB", "4.56 MB" */
+function size(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+}
+
+/*
+ * Tìm file/ảnh/âm thanh gửi kèm trong messages (content parts kiểu OpenAI):
+ * image_url { url: "data:...;base64,..." | "https://..." }, input_audio { data, format }, file { file_data, filename }.
+ * Trả về danh sách file và bản messages để ghi log: dữ liệu base64 thay bằng một chuỗi ngắn (trừ khi keepData).
+ */
+const DATA_URL = /^data:([^;,]*)(;[^,]*)?,/;
+function base64Bytes(b64) {
+  const n = b64.replace(/\s/g, '').length;
+  return Math.max(0, Math.floor(n * 3 / 4) - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0));
+}
+function inspectFiles(messages, keepData) {
+  const files = [];
+  function data(value, kind, mime, name, where) {
+    if (typeof value !== 'string') return value;
+    const m = DATA_URL.exec(value);
+    if (!m && (value.length < 512 || /^https?:\/\//i.test(value))) return value; // URL (https://...) hoặc id file: giữ nguyên
+    const b64 = m ? value.slice(m[0].length) : value;
+    const isBase64 = m ? /;base64/.test(m[2] || '') : true;
+    const bytes = isBase64 ? base64Bytes(b64) : Buffer.byteLength(decodeURIComponent(b64));
+    const f = { message: where.message, part: where.part, kind, mime: (m && m[1]) || mime || null, name: name || null, bytes, size: size(bytes) };
+    files.push(f);
+    return keepData ? value : '[' + kind + (f.mime ? ' ' + f.mime : '') + (f.name ? ' ' + f.name : '') + ', ' + f.size + ' — dữ liệu không ghi vào log]';
+  }
+  const logged = messages.map((msg, i) => {
+    if (!msg || !Array.isArray(msg.content)) return msg;
+    return { ...msg, content: msg.content.map((p, j) => {
+      if (!p || typeof p !== 'object') return p;
+      const where = { message: i, part: j };
+      if (p.type === 'image_url' && p.image_url) {
+        const url = typeof p.image_url === 'string' ? p.image_url : p.image_url.url;
+        const out = data(url, 'image', null, null, where);
+        return { ...p, image_url: typeof p.image_url === 'string' ? out : { ...p.image_url, url: out } };
+      }
+      if (p.type === 'input_audio' && p.input_audio) {
+        return { ...p, input_audio: { ...p.input_audio, data: data(p.input_audio.data, 'audio', p.input_audio.format ? 'audio/' + p.input_audio.format : null, null, where) } };
+      }
+      if (p.type === 'file' && p.file) {
+        return { ...p, file: { ...p.file, file_data: data(p.file.file_data, 'file', null, p.file.filename, where) } };
+      }
+      return p;
+    }) };
+  });
+  return { files, logged };
+}
 
 /** usage của Azure → { prompt, completion, total, cached, reasoning } */
 function readUsage(u) {
@@ -112,12 +166,12 @@ function fail(res, status, message) {
   res.end(JSON.stringify({ error: { message, source: 'service' } }));
 }
 
-async function readBody(req) {
+async function readBody(req, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -125,25 +179,37 @@ async function readBody(req) {
 
 async function forward(req, res, config, log) {
   if (!/^application\/json\b/.test(req.headers['content-type'] || '')) return fail(res, 415, 'Cần Content-Type application/json');
-  const raw = await readBody(req);
-  if (raw === null) { res.setHeader('Connection', 'close'); return fail(res, 413, 'Yêu cầu quá lớn'); }
+  const limit = config.maxBody || MAX_BODY_MB * 1024 * 1024;
+  const raw = await readBody(req, limit);
+  if (raw === null) {
+    res.setHeader('Connection', 'close');
+    log.print('✕ từ chối yêu cầu lớn hơn ' + size(limit) + ' (MAX_BODY_MB trong config.env)');
+    return fail(res, 413, 'Yêu cầu lớn hơn ' + size(limit) + '. Tăng MAX_BODY_MB trong config.env của service rồi chạy lại nếu cần');
+  }
+  const bytes = Buffer.byteLength(raw);
   let messages;
   try { messages = JSON.parse(raw).messages; } catch { /* báo lỗi bên dưới */ }
   if (!Array.isArray(messages) || !messages.length) return fail(res, 400, 'Thiếu messages');
 
   const id = log.nextId();
   const started = Date.now();
-  const chars = messages.reduce((n, m) => n + textOf(m && m.content).length, 0);
+  const chars = messages.reduce((n, m) => n + charsOf(m && m.content), 0);
   const lastUser = [...messages].reverse().find((m) => m && m.role === 'user');
+  const { files, logged } = inspectFiles(messages, log.files);
+  const fileBytes = files.reduce((n, f) => n + f.bytes, 0);
   let target = null;
   try { const u = new URL(resolveUrl(config.endpoint)); target = u.host + u.pathname; } catch { /* chưa cấu hình */ }
   log.write({
     time: new Date(started).toISOString(), id, type: 'request', origin: req.headers.origin || null,
-    target, model: config.model || null, messageCount: messages.length, chars,
+    target, model: config.model || null, messageCount: messages.length,
+    bytes, size: size(bytes), chars,
+    fileCount: files.length, fileBytes, files,
     roles: messages.map((m) => m && m.role),
-    ...(log.content ? { messages } : {})
+    ...(log.content ? { messages: logged } : {})
   });
-  log.print('→ #' + id + ' gửi ' + messages.length + ' messages, ' + fmt(chars) + ' ký tự' + (lastUser ? ' · "' + preview(textOf(lastUser.content), 80) + '"' : ''));
+  log.print('→ #' + id + ' gửi ' + messages.length + ' messages, ' + size(bytes)
+    + (files.length ? ' (' + files.length + ' file: ' + files.map((f) => f.size).join(', ') + ')' : '')
+    + (lastUser ? ' · "' + preview(textOf(lastUser.content), 80) + '"' : ''));
 
   const done = (fields) => {
     const entry = { time: new Date().toISOString(), id, type: 'response', durationMs: Date.now() - started, ...fields };
@@ -153,6 +219,7 @@ async function forward(req, res, config, log) {
       + (u.cached ? ' (cache ' + fmt(u.cached) + ')' : '') + (u.reasoning ? ' (suy luận ' + fmt(u.reasoning) + ')' : '')
       : entry.estimatedTokens ? 'token ước tính: gửi ~' + fmt(entry.estimatedTokens.prompt) + ' · nhận ~' + fmt(entry.estimatedTokens.completion) : '';
     log.print('← #' + id + ' ' + (entry.status || '-') + ' ' + (entry.durationMs / 1000).toFixed(1) + 's'
+      + (entry.size ? ' · ' + entry.size : '')
       + (entry.aborted ? ' · trình duyệt đã dừng' : '') + (entry.finishReason ? ' · ' + entry.finishReason : '')
       + (tokens ? ' · ' + tokens : '')
       + (entry.error ? ' · lỗi: ' + preview(entry.error, 160) : entry.content ? ' · "' + preview(entry.content, 80) + '"' : ''));
@@ -194,8 +261,9 @@ async function forward(req, res, config, log) {
   const collector = createCollector(/event-stream/.test(type));
   res.writeHead(upstream.status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   let aborted = false;
+  let received = 0;
   if (upstream.body) {
-    const tap = new Transform({ transform(chunk, enc, cb) { collector.push(chunk); cb(null, chunk); } });
+    const tap = new Transform({ transform(chunk, enc, cb) { received += chunk.length; collector.push(chunk); cb(null, chunk); } });
     try { await pipeline(Readable.fromWeb(upstream.body), tap, res); } catch { aborted = abort.signal.aborted; res.destroy(); }
   } else res.end();
   collector.end();
@@ -208,7 +276,7 @@ async function forward(req, res, config, log) {
     upstreamRequestId: upstream.headers.get('apim-request-id') || upstream.headers.get('x-request-id') || null,
     responseId: r.responseId, model: r.model,
     firstTokenMs: r.firstAt === null ? null : r.firstAt - started,
-    finishReason: r.finishReason, usage, chars: r.content.length
+    finishReason: r.finishReason, usage, bytes: received, size: size(received), chars: r.content.length
   };
   if (aborted) fields.aborted = true;
   if (!usage && (ok || aborted)) {
@@ -236,7 +304,7 @@ function serveFile(req, res) {
   });
 }
 
-/** config: { endpoint, apiKey, model, allowedOrigins: string[] }; log: createLogger(...) hoặc bỏ trống để không ghi log */
+/** config: { endpoint, apiKey, model, allowedOrigins: string[], maxBody?: byte }; log: createLogger(...) hoặc bỏ trống để không ghi log */
 function createService(config, log) {
   const logger = log || NO_LOG;
   return http.createServer((req, res) => {
@@ -291,7 +359,10 @@ function main() {
   const logOn = !/^(off|false|0|no)$/i.test((env.LOG || '').trim());
   const logDir = logOn ? path.resolve(ROOT, (env.LOG_DIR || '').trim() || 'logs') : null;
   const logContent = !/^(off|false|0|no)$/i.test((env.LOG_CONTENT || '').trim());
-  const server = createService(config, createLogger({ dir: logDir, content: logContent, print: logOn ? console.log : null }));
+  const logFiles = /^(on|true|1|yes)$/i.test((env.LOG_FILES || '').trim());
+  const maxMb = Number((env.MAX_BODY_MB || '').trim()) || MAX_BODY_MB;
+  config.maxBody = Math.round(maxMb * 1024 * 1024);
+  const server = createService(config, createLogger({ dir: logDir, content: logContent, files: logFiles, print: logOn ? console.log : null }));
   server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? 'Cổng ' + port + ' đang được dùng. Đổi PORT trong cấu hình, rồi sửa địa chỉ service trong tab Cấu hình.' : e.message);
     process.exit(1);
@@ -300,8 +371,9 @@ function main() {
     console.log('PowerTools: http://localhost:' + port);
     console.log('Azure:      ' + target);
     console.log('Log:        ' + (logDir ? path.join(logDir, 'YYYY-MM-DD.jsonl') + (logContent ? '' : ' (không ghi nội dung)') : 'tắt (LOG=off)'));
+    console.log('Giới hạn:   mỗi yêu cầu tối đa ' + size(config.maxBody) + ' (MAX_BODY_MB)');
   });
 }
 
-module.exports = { createService, createLogger };
+module.exports = { createService, createLogger, inspectFiles };
 if (require.main === module) main();
