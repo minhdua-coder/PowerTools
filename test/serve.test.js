@@ -2,7 +2,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { createService } = require('../serve');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createService, createLogger } = require('../serve');
 const { chat } = require('../js/core/foundry');
 
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
@@ -43,7 +46,7 @@ test('service local', async (t) => {
     assert.equal(r.status, 200);
     assert.match(r.text, /"hi"/);
     assert.equal(r.headers['access-control-allow-origin'], PAGE);
-    assert.deepEqual(seen.pop(), { url: '/openai/v1/chat/completions', key: 'SECRET', body: { model: 'dep', messages: [{ role: 'user', content: 'x' }], stream: true } });
+    assert.deepEqual(seen.pop(), { url: '/openai/v1/chat/completions', key: 'SECRET', body: { model: 'dep', messages: [{ role: 'user', content: 'x' }], stream: true, stream_options: { include_usage: true } } });
   });
 
   await t.test('chặn origin lạ, thiếu origin, host lạ, sai content-type', async () => {
@@ -90,5 +93,108 @@ test('service local', async (t) => {
     const real = globalThis.fetch;
     t2.mock.method(globalThis, 'fetch', (url, init) => real(url, { ...init, headers: { ...init.headers, origin: PAGE } }));
     await assert.rejects(chat({ mode: 'service', serviceUrl: 'http://127.0.0.1:' + port }, [{ role: 'user', content: 'x' }]), /^Error: Service chưa cấu hình/);
+  });
+});
+
+test('service ghi log gửi và nhận', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-log-'));
+  const printed = [];
+  let reply;
+  const seen = [];
+  const azure = http.createServer(async (req, res) => {
+    let b = '';
+    for await (const c of req) b += c;
+    seen.push(JSON.parse(b));
+    reply(res, JSON.parse(b));
+  });
+  const config = { endpoint: 'http://127.0.0.1:' + await listen(azure), apiKey: 'SECRET-KEY-123', model: 'dep', allowedOrigins: [PAGE] };
+  const service = createService(config, createLogger({ dir, print: (s) => printed.push(s) }));
+  const port = await listen(service);
+  t.after(() => { for (const s of [azure, service]) { s.closeAllConnections(); s.close(); } fs.rmSync(dir, { recursive: true, force: true }); });
+  const json = { 'content-type': 'application/json', origin: PAGE };
+  const read = async (n) => {
+    for (let i = 0; i < 50; i++) {
+      const files = fs.readdirSync(dir);
+      const lines = files.length ? fs.readFileSync(path.join(dir, files[0]), 'utf8').trim().split('\n').filter(Boolean) : [];
+      if (lines.length >= n) return { files, entries: lines.map((l) => JSON.parse(l)), text: lines.join('\n') };
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+    throw new Error('không thấy log');
+  };
+
+  await t.test('ghi nội dung gửi, nội dung nhận và token thật từ usage', async () => {
+    reply = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'apim-request-id': 'req-1' });
+      res.write('data: {"id":"c1","model":"gpt-x","choices":[{"delta":{"content":"Xin "}}]}\n\n');
+      res.write('data: {"id":"c1","choices":[{"delta":{"content":"chào"},"finish_reason":"stop"}]}\n\n');
+      res.write('data: {"id":"c1","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":4},"completion_tokens_details":{"reasoning_tokens":0}}}\n\n');
+      res.end('data: [DONE]\n\n');
+    };
+    const msgs = [{ role: 'system', content: 'Bạn là trợ lý' }, { role: 'user', content: 'Chào bạn' }];
+    const r = await call(port, { headers: json, body: JSON.stringify({ messages: msgs }) });
+    assert.equal(r.status, 200);
+    assert.match(r.text, /"usage"/); // trang vẫn nhận nguyên luồng
+    const { files, entries, text } = await read(2);
+    assert.match(files[0], /^\d{4}-\d{2}-\d{2}\.jsonl$/);
+    const [sent, got] = entries;
+    assert.equal(sent.type, 'request');
+    assert.equal(got.type, 'response');
+    assert.equal(sent.id, got.id);
+    assert.deepEqual(sent.messages, msgs);
+    assert.equal(sent.messageCount, 2);
+    assert.equal(sent.chars, 'Bạn là trợ lý'.length + 'Chào bạn'.length);
+    assert.equal(sent.origin, PAGE);
+    assert.equal(sent.model, 'dep');
+    assert.equal(got.status, 200);
+    assert.equal(got.content, 'Xin chào');
+    assert.equal(got.finishReason, 'stop');
+    assert.deepEqual(got.usage, { prompt: 12, completion: 3, total: 15, cached: 4, reasoning: 0 });
+    assert.equal(got.upstreamRequestId, 'req-1');
+    assert.equal(got.model, 'gpt-x');
+    assert.equal(typeof got.durationMs, 'number');
+    assert.equal(got.estimatedTokens, undefined);
+    assert.doesNotMatch(text, /SECRET-KEY-123/);
+    assert.ok(printed.some((l) => /→ #0001 gửi 2 messages/.test(l)));
+    assert.ok(printed.some((l) => /← #0001 200 .*token: gửi 12 · nhận 3 · tổng 15 \(cache 4\)/.test(l)));
+    assert.ok(printed.every((l) => !l.includes('SECRET-KEY-123')));
+  });
+
+  await t.test('ghi lỗi của Azure', async () => {
+    reply = (res) => res.writeHead(429, { 'content-type': 'application/json' }).end('{"error":{"message":"Rate limit"}}');
+    const r = await call(port, { headers: json, body: JSON.stringify({ messages: [{ role: 'user', content: 'x' }] }) });
+    assert.equal(r.status, 429);
+    const got = (await read(4)).entries[3];
+    assert.equal(got.status, 429);
+    assert.equal(got.error, 'Rate limit');
+    assert.match(got.body, /Rate limit/);
+  });
+
+  await t.test('API không nhận stream_options thì gửi lại không có nó và ước tính token', async () => {
+    seen.length = 0;
+    reply = (res, body) => {
+      if (body.stream_options) { res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"Unrecognized request argument supplied: stream_options"}}'); return; }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"choices":[{"delta":{"content":"abcdefgh"},"finish_reason":"stop"}]}\n\n');
+    };
+    const r = await call(port, { headers: json, body: JSON.stringify({ messages: [{ role: 'user', content: 'x'.repeat(40) }] }) });
+    assert.equal(r.status, 200);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].stream_options, undefined);
+    const got = (await read(6)).entries[5];
+    assert.equal(got.usage, null);
+    assert.equal(got.estimatedTokens.prompt, 10);
+    assert.equal(got.estimatedTokens.completion, 2);
+  });
+
+  await t.test('LOG_CONTENT=off thì không ghi nội dung', async () => {
+    const quiet = createService(config, createLogger({ dir, content: false, print: null }));
+    const p2 = await listen(quiet);
+    t.after(() => { quiet.closeAllConnections(); quiet.close(); });
+    reply = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: {"choices":[{"delta":{"content":"bí mật"}}]}\n\n'); };
+    await call(p2, { headers: json, body: JSON.stringify({ messages: [{ role: 'user', content: 'riêng tư' }] }) });
+    const { entries } = await read(8);
+    assert.equal(entries[6].messages, undefined);
+    assert.equal(entries[7].content, undefined);
+    assert.equal(entries[7].chars, 'bí mật'.length);
   });
 });

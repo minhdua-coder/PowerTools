@@ -10,3 +10,12 @@ Giữ API key trên máy bạn và forward yêu cầu nhận xét tới Azure AI
 Sửa config.env thì phải đóng cửa sổ rồi chạy lại start.bat.
 Nếu đổi PORT, sửa "Địa chỉ service" trong tab Cấu hình cho khớp.
 Không chia sẻ thư mục này cho người khác sau khi đã điền key.
+
+LOG
+Mỗi lần gửi và nhận, cửa sổ service hiện một dòng ngắn (số messages, số token, thời gian).
+Bản đầy đủ nằm trong thư mục logs, mỗi ngày một file YYYY-MM-DD.jsonl, mỗi dòng một JSON:
+  - type "request": messages gửi đi (nội dung), số messages, số ký tự, model, trang gọi.
+  - type "response": cùng id với request, trạng thái HTTP, thời gian, câu trả lời,
+    lý do kết thúc, token (prompt = gửi, completion = nhận, total, cached, reasoning).
+Log không chứa API key, nhưng có nội dung bạn gửi: đừng chia sẻ thư mục logs, xóa khi không cần.
+Tắt: thêm LOG=off vào config.env. Chỉ ghi số liệu, bỏ nội dung: LOG_CONTENT=off.

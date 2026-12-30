@@ -60,7 +60,8 @@ Gói zip dành cho Windows. Trên macOS/Linux, hoặc nếu đã clone repo: `cp
 
 Dùng luôn trang tại `http://localhost:47821`, hoặc dùng bản GitHub Pages với địa chỉ service đó (trình duyệt có thể hỏi quyền truy cập mạng nội bộ; Safari thường chặn, khi đó hãy mở trang localhost).
 
-- Service chỉ nghe trên `127.0.0.1`, chỉ nhận trang có trong `ALLOWED_ORIGINS`, không ghi log nội dung.
+- Service chỉ nghe trên `127.0.0.1`, chỉ nhận trang có trong `ALLOWED_ORIGINS`.
+- Log: mỗi lần gửi/nhận in một dòng tóm tắt ra cửa sổ service và ghi đầy đủ vào `logs/YYYY-MM-DD.jsonl` (giờ máy). Dòng `request` có `messages`, `messageCount`, `chars`, `model`, `origin`; dòng `response` cùng `id` có `status`, `durationMs`, `firstTokenMs`, `content`, `finishReason`, `usage` (`prompt`, `completion`, `total`, `cached`, `reasoning`), `upstreamRequestId`, lỗi nếu có. Số token lấy từ Azure (`stream_options.include_usage`); nếu không có (dừng giữa chừng, API cũ) thì ghi `estimatedTokens` ≈ ký tự / 4. Không bao giờ ghi key hay header. `LOG=off` tắt log, `LOG_CONTENT=off` bỏ nội dung, `LOG_DIR` đổi thư mục.
 - Endpoint, key, model cố định theo file cấu hình: trình duyệt không đọc được key, cũng không đổi được nơi gửi.
 - Mặc định `ALLOWED_ORIGINS` cho phép `https://minhdua-coder.github.io`, tức mọi trang Pages của tài khoản này gọi được service (nhưng không lấy được key). Để trống nếu chỉ dùng localhost.
 
